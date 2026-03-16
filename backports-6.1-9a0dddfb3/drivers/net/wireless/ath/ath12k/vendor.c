@@ -48,6 +48,11 @@ static struct ath12k *ath12k_get_ar_from_wdev(struct wireless_dev *wdev, u8 link
 static struct ath12k *ath12k_get_radio_by_id(struct wiphy *wiphy, u8 radio_id);
 #endif /* !CPTCFG_QCN_EXTN */
 
+#ifndef CPTCFG_QCN_EXTN
+static
+#endif
+struct ath12k *ath12k_get_radio_by_id(struct wiphy *wiphy, u8 radio_id);
+
 static const struct nla_policy
 ath12k_wifi_config_policy[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1] = {
 	[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_COMMAND] = {.type = NLA_U32 },
@@ -8960,6 +8965,49 @@ out:
 	return ret;
 }
 
+int ath12k_wifistats_send_nl_reply(struct ath12k_base *ab, struct sk_buff *skb)
+{
+	struct sk_buff *event;
+	struct ath12k *ar;
+	struct wiphy *wiphy;
+	const u32 NUM_TLVS = 10;
+
+	/*
+	 * WMI ctrl-path/HALPHY stats responses are not tied to a specific
+	 * radio, so fetch the wiphy from radio 0 rather than caching it on
+	 * the request path.  cfg80211_vendor_event_alloc accepts a NULL wdev
+	 * and broadcasts the event to all listeners on the wiphy, which is
+	 * the correct behaviour for a radio-level query.
+	 */
+	ar = ab->pdevs[0].ar;
+	wiphy = ar ? ath12k_ar_to_hw(ar)->wiphy : NULL;
+
+	if (!wiphy) {
+		ath12k_err(ab, "wifistats resp wiphy null\n");
+		return -EINVAL;
+	}
+
+	event = cfg80211_vendor_event_alloc(wiphy, NULL,
+					    skb->len + NLMSG_HDRLEN +
+					    NUM_TLVS * sizeof(uint32_t),
+					    QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS_INDEX,
+					    GFP_ATOMIC);
+
+	if (!event) {
+		ath12k_err(ab, "cfg80211_vendor_event_alloc failed\n");
+		return -ENOMEM;
+	}
+
+	if (nla_put(event, QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA,
+		    skb->len, skb->data)) {
+		ath12k_err(ab, "nla put fail\n");
+		kfree_skb(event);
+		return -EINVAL;
+	}
+
+	cfg80211_vendor_event(event, GFP_ATOMIC);
+	return 0;
+}
 static int ath12k_fill_vap_rx_stats(struct ath12k *ar,
 				    struct sk_buff *vendor_event,
 				    struct ath12k_telemetry_dp_vif *telemetry_vif)
@@ -11269,6 +11317,315 @@ ath12k_vendor_iface_mode_config(struct wireless_dev *wdev,
 					 WMI_PEER_AUTHORIZE, mode);
 }
 
+static
+int ath12k_wifistats_htt_stats_req(struct ath12k *ar,
+				   struct httstats_cmd_req *stats_req,
+				   u64 cookie)
+{
+	int ret;
+	struct htt_ext_stats_cfg_params cfg_params = {0};
+
+	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
+
+	cfg_params.cfg0 = stats_req->config_param0;
+	cfg_params.cfg1 = stats_req->config_param1;
+	cfg_params.cfg2 = stats_req->config_param2;
+	cfg_params.cfg3 = stats_req->config_param3;
+
+	ret = ath12k_dp_tx_htt_h2t_ext_stats_req(ar, stats_req->stats_id,
+						 &cfg_params, cookie);
+	if (ret) {
+		ath12k_warn(ar->ab, "failed to send htt stats request: %d\n", ret);
+		return ret;
+	}
+
+	return 0;
+}
+
+static int ath12k_vendor_wifistats_httstats(struct wiphy *wiphy,
+					    struct wireless_dev *wdev,
+					    const void *data, int data_len)
+{
+	struct nlattr *attr[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1];
+	struct httstats_cmd_req *req;
+	struct ath12k_wifistats_cookie_entry *cookie_entry;
+	struct ath12k_hw_group *ag;
+	u64 cookie;
+	int ret = 0;
+	void *htt_data = NULL;
+	struct ath12k *ar = NULL;
+	u8 radio_idx = 0;
+
+	ret = nla_parse(attr, QCA_WLAN_VENDOR_ATTR_CONFIG_MAX, data, data_len,
+			ath12k_wifi_config_policy, NULL);
+
+	if (ret) {
+		ath12k_err(NULL,
+			   "Invalid attribute with vendor wiphy config %d\n", ret);
+		return ret;
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA])
+		htt_data = nla_data(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]);
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]) {
+		radio_idx = nla_get_u8(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]);
+		ar = ath12k_get_radio_by_id(wiphy, radio_idx);
+	} else {
+		/*
+		 * No -L supplied: fall back to radio 0.  Use
+		 * ath12k_get_radio_by_id() rather than ath12k_get_ar_from_wdev()
+		 * because wdev may be NULL when the command arrived via
+		 * NL80211_ATTR_WIPHY (WIPHY_VENDOR_CMD_NEED_WIPHY path).
+		 */
+		ar = ath12k_get_radio_by_id(wiphy, 0);
+	}
+
+	if (!ar || !htt_data)
+		return -ENODATA;
+
+	req = (struct httstats_cmd_req *)htt_data;
+
+	ag = ar->ab->ag;
+	cookie = u64_encode_bits((u32)atomic64_inc_return(&ag->wifistats_cookie_seq_num),
+				 ATH12K_HTT_STATS_COOKIE_MSB) |
+		 u64_encode_bits((u32)req->cookie, ATH12K_HTT_STATS_COOKIE_LSB);
+
+	/*
+	 * Register the cookie before sending the request to the firmware.
+	 * Otherwise a fast response arriving before this entry is added
+	 * would find no match in wifistats_cookie_list and get dropped.
+	 */
+	spin_lock(&ag->wifistats_cookie_lock);
+	if (ag->wifistats_pending_cookie_count >= ATH12K_HTT_WIFISTATS_REQUEST_MAX &&
+	    !list_empty(&ag->wifistats_cookie_list)) {
+		cookie_entry = list_first_entry(&ag->wifistats_cookie_list,
+						struct ath12k_wifistats_cookie_entry,
+						node);
+		list_del(&cookie_entry->node);
+		ath12k_dbg(NULL, ATH12K_DBG_WMI,
+			   "wifistats: cookie list full (%d entries), reusing oldest entry\n",
+			   ATH12K_HTT_WIFISTATS_REQUEST_MAX);
+	} else {
+		cookie_entry = kzalloc(sizeof(*cookie_entry), GFP_ATOMIC);
+		if (cookie_entry)
+			ag->wifistats_pending_cookie_count++;
+	}
+
+	if (cookie_entry) {
+		cookie_entry->cookie = cookie;
+		list_add_tail(&cookie_entry->node, &ag->wifistats_cookie_list);
+	}
+	spin_unlock(&ag->wifistats_cookie_lock);
+
+	if (!cookie_entry)
+		return -ENOMEM;
+
+	ret = ath12k_wifistats_htt_stats_req(ar, req, cookie);
+	if (ret) {
+		ath12k_err(NULL, "wifistats: HTT Stats request error");
+
+		spin_lock(&ag->wifistats_cookie_lock);
+		list_del(&cookie_entry->node);
+		if (ag->wifistats_pending_cookie_count > 0)
+			ag->wifistats_pending_cookie_count--;
+		spin_unlock(&ag->wifistats_cookie_lock);
+		kfree(cookie_entry);
+
+		return ret;
+	}
+
+	return 0;
+}
+
+static int ath12k_wifistats_wmi_stats_req(struct ath12k *ar, void *data,
+					  int data_len, u32 cmd_id)
+{
+	struct ath12k_wmi_pdev *wmi = ar->wmi;
+	struct sk_buff *skb;
+	int ret;
+
+	if (!data || !data_len)
+		return -EINVAL;
+
+	skb = ath12k_wmi_alloc_skb(wmi->wmi_ab, data_len);
+	if (!skb)
+		return -ENOMEM;
+
+	memcpy(skb->data, data, data_len);
+
+	ret = ath12k_wmi_cmd_send(wmi, skb, cmd_id);
+	if (ret) {
+		ath12k_warn(ar->ab, "failed to send WMI_REQUEST: %d\n", ret);
+		dev_kfree_skb(skb);
+	}
+
+	return ret;
+}
+
+static int ath12k_vendor_wifistats_halphy_wmistats(struct wiphy *wiphy,
+						   struct wireless_dev *wdev,
+						   const void *data, int data_len)
+{
+	struct nlattr *attr[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1];
+	int ret = 0;
+	void *wmi_data = NULL;
+	int wmi_data_len = 0;
+	struct ath12k *ar;
+	u8 radio_idx = 0;
+
+	ret = nla_parse(attr, QCA_WLAN_VENDOR_ATTR_CONFIG_MAX, data, data_len,
+			ath12k_wifi_config_policy, NULL);
+
+	if (ret) {
+		ath12k_err(NULL,
+			   "Invalid attribute with vendor wiphy config %d\n", ret);
+		return ret;
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]) {
+		wmi_data = nla_data(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]);
+		wmi_data_len = nla_len(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]);
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]) {
+		radio_idx = nla_get_u8(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]);
+		ar = ath12k_get_radio_by_id(wiphy, radio_idx);
+	} else {
+		ar = ath12k_get_radio_by_id(wiphy, 0);
+	}
+
+	if (!ar)
+		return -ENODATA;
+
+	ret = ath12k_wifistats_wmi_stats_req(ar, wmi_data, wmi_data_len,
+					     WMI_REQUEST_HALPHY_CTRL_PATH_STATS_CMDID);
+
+	if (ret) {
+		ath12k_err(NULL, "wifistats: WMI HALPHY Stats Error");
+		return ret;
+	}
+
+	return 0;
+}
+
+static int ath12k_vendor_wifistats_cp_wmistats(struct wiphy *wiphy,
+					       struct wireless_dev *wdev,
+					       const void *data, int data_len)
+{
+	struct nlattr *attr[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1];
+	int ret = 0;
+	void *wmi_data = NULL;
+	int wmi_data_len = 0;
+	struct ath12k *ar;
+	u8 radio_idx = 0;
+
+	ret = nla_parse(attr, QCA_WLAN_VENDOR_ATTR_CONFIG_MAX, data, data_len,
+			ath12k_wifi_config_policy, NULL);
+
+	if (ret) {
+		ath12k_err(NULL,
+			   "Invalid attribute with vendor wiphy config %d\n", ret);
+		return ret;
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]) {
+		wmi_data = nla_data(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]);
+		wmi_data_len = nla_len(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA]);
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]) {
+		radio_idx = nla_get_u8(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]);
+		ar = ath12k_get_radio_by_id(wiphy, radio_idx);
+	} else {
+		ar = ath12k_get_radio_by_id(wiphy, 0);
+	}
+
+	if (!ar)
+		return -ENODATA;
+
+	ret = ath12k_wifistats_wmi_stats_req(ar, wmi_data, wmi_data_len,
+					     WMI_REQUEST_CTRL_PATH_STATS_CMDID);
+
+	if (ret) {
+		ath12k_err(NULL, "wifistats: WMI FW CP STATS Error");
+		return ret;
+	}
+
+	return 0;
+}
+
+/**
+ * ath12k_vendor_get_target_pdevid - Get the target (firmware) pdev ID
+ *                                   for a given radio interface.
+ * @wiphy:    pointer to wireless wiphy structure
+ * @wdev:     pointer to wireless_dev structure (may be NULL for wiphy-level cmds)
+ * @data:     pointer to incoming NL attribute data
+ * @data_len: length of incoming NL attribute data
+ *
+ * Reads QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX from the vendor attributes to
+ * select the radio.  If the attribute is absent, radio 0 is used.
+ *
+ * The pdev ID is read directly from ar->pdev->pdev_id.  Each radio has a
+ * unique pdev_id on all AP-class chips (QCN9274, IPQ5332, etc.) that wifistats
+ * targets, so no band-based lookup is required.
+ *
+ * The pdev ID is returned to userspace in QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA.
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+static int ath12k_vendor_get_target_pdevid(struct wiphy *wiphy,
+					   struct wireless_dev *wdev,
+					   const void *data, int data_len)
+{
+	struct nlattr *attr[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1];
+	struct ath12k *ar;
+	struct sk_buff *skb;
+	u8 radio_idx = 0;
+	u32 pdev_id;
+	int ret;
+
+	ret = nla_parse(attr, QCA_WLAN_VENDOR_ATTR_CONFIG_MAX, data, data_len,
+			ath12k_wifi_config_policy, NULL);
+	if (ret) {
+		ath12k_err(NULL, "get_target_pdevid: nla_parse failed: %d\n", ret);
+		return ret;
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX])
+		radio_idx = nla_get_u8(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]);
+
+	ar = ath12k_get_radio_by_id(wiphy, radio_idx);
+	if (!ar) {
+		ath12k_err(NULL, "get_target_pdevid: invalid radio_idx=%u\n",
+			   radio_idx);
+		return -ENODEV;
+	}
+
+	pdev_id = ar->pdev->pdev_id;
+
+	skb = cfg80211_vendor_cmd_alloc_reply_skb(wiphy,
+						  3 * sizeof(u32) +
+						  NLMSG_HDRLEN);
+	if (!skb)
+		return -ENOMEM;
+
+	if (nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA, pdev_id) ||
+	    nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_LENGTH, sizeof(u32)) ||
+	    nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_FLAGS, 0)) {
+		ath12k_err(ar->ab, "get_target_pdevid: nla_put failed\n");
+		kfree_skb(skb);
+		return -EINVAL;
+	}
+
+	ret = cfg80211_vendor_cmd_reply(skb);
+	if (ret)
+		ath12k_err(ar->ab,
+			   "get_target_pdevid: cfg80211_vendor_cmd_reply failed: %d\n",
+			   ret);
+
+	return ret;
+}
 
 static struct ath12k *ath12k_get_radio_by_index(struct wiphy *wiphy,
 					struct nlattr *tb[]);
@@ -20037,6 +20394,102 @@ drop:
 	kfree_skb(vendor_event);
 }
 
+/**
+ * ath12k_vendor_wifistats_fw_stats - Unified wifistats vendor command handler
+ * @wiphy:    pointer to wiphy
+ * @wdev:     pointer to wireless_dev
+ * @data:     NL attribute data (same buffer passed to the sub-handlers)
+ * @data_len: length of @data
+ *
+ * Handles QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS.  The module_id carried in
+ * QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_COMMAND selects the stats subsystem:
+ *   ATH12K_WIFISTATS_HTT_FW_STATS     (0) -> HTT stats
+ *   ATH12K_WIFISTATS_WMI_FW_STATS     (1) -> WMI control-path stats
+ *   ATH12K_WIFISTATS_WMI_HALPHY_STATS (2) -> WMI HAL-PHY stats
+ *
+ * Before dispatching to a sub-handler, the target radio's chip state is
+ * checked: requests are rejected with -EPERM while the chip is bypassed
+ * (ar->ab->is_bypassed) and with -EBUSY while it is mid-recovery or a
+ * crash-flush is in progress, since firmware cannot service stats
+ * requests in either state.
+ *
+ * Return: 0 on success, negative error code on failure.
+ */
+static int ath12k_vendor_wifistats_fw_stats(struct wiphy *wiphy,
+					    struct wireless_dev *wdev,
+					    const void *data, int data_len)
+{
+	struct nlattr *attr[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1];
+	struct ath12k *ar;
+	u32 module_id;
+	u8 radio_idx = 0;
+	int ret;
+
+	ret = nla_parse(attr, QCA_WLAN_VENDOR_ATTR_CONFIG_MAX, data, data_len,
+			ath12k_wifi_config_policy, NULL);
+	if (ret) {
+		ath12k_err(NULL,
+			   "wifistats_fw_stats: invalid NL attributes, err=%d\n",
+			   ret);
+		return ret;
+	}
+
+	if (!attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_COMMAND]) {
+		ath12k_err(NULL,
+			   "wifistats_fw_stats: missing module_id attribute\n");
+		return -EINVAL;
+	}
+
+	if (attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX])
+		radio_idx = nla_get_u8(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_RADIO_INDEX]);
+
+	ar = ath12k_get_radio_by_id(wiphy, radio_idx);
+	if (ar) {
+		if (ar->ab->is_bypassed) {
+			ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
+				  "wifistats_fw_stats: rejected, device is in bypassed state\n");
+			return -EPERM;
+		}
+
+		if (test_bit(ATH12K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags) ||
+		    test_bit(ATH12K_FLAG_RECOVERY, &ar->ab->dev_flags)) {
+			ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
+				  "wifistats_fw_stats: rejected, device is in recovery\n");
+			return -EBUSY;
+		}
+	}
+
+	module_id = nla_get_u32(attr[QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_COMMAND]);
+
+	switch (module_id) {
+	case ATH12K_WIFISTATS_HTT_FW_STATS:
+		return ath12k_vendor_wifistats_httstats(wiphy, wdev,
+							data, data_len);
+	case ATH12K_WIFISTATS_WMI_FW_STATS:
+		return ath12k_vendor_wifistats_cp_wmistats(wiphy, wdev,
+							   data, data_len);
+	case ATH12K_WIFISTATS_WMI_HALPHY_STATS:
+		return ath12k_vendor_wifistats_halphy_wmistats(wiphy, wdev,
+							       data, data_len);
+	case ATH12K_WIFISTATS_GET_TARGET_PDEV_ID:
+		/*
+		 * Route the pdev ID query through the same
+		 * QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS path using the
+		 * new GET_TARGET_PDEV_ID module ID.  The existing
+		 * ath12k_vendor_get_target_pdevid() handler reads
+		 * ar->pdev->pdev_id and returns it synchronously via
+		 * cfg80211_vendor_cmd_reply().
+		 */
+		return ath12k_vendor_get_target_pdevid(wiphy, wdev,
+						       data, data_len);
+	default:
+		ath12k_err(NULL,
+			   "wifistats_fw_stats: unknown module_id %u\n",
+			   module_id);
+		return -EINVAL;
+	}
+}
+
 static struct wiphy_vendor_command ath12k_vendor_commands[] = {
 	{
 		.info.vendor_id = QCA_NL80211_VENDOR_ID,
@@ -20135,6 +20588,14 @@ static struct wiphy_vendor_command ath12k_vendor_commands[] = {
 		.maxattr = QCA_WLAN_VENDOR_ATTR_CONFIG_MAX,
 		.flags = WIPHY_VENDOR_CMD_NEED_NETDEV |
 			WIPHY_VENDOR_CMD_NEED_RUNNING,
+	},
+	{
+		.info.vendor_id = QCA_NL80211_VENDOR_ID,
+		.info.subcmd = QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS,
+		.doit = ath12k_vendor_wifistats_fw_stats,
+		.policy = ath12k_wifi_config_policy,
+		.maxattr = QCA_WLAN_VENDOR_ATTR_CONFIG_MAX,
+		.flags = 0,
 	},
 	{
 		.info.vendor_id = QCA_NL80211_VENDOR_ID,
@@ -21047,6 +21508,10 @@ static const struct nl80211_vendor_cmd_info ath12k_vendor_events[] = {
 	[QCA_NL80211_VENDOR_SUBCMD_EXTENDED_MONITOR_INDEX] = {
 	      .vendor_id = QCA_NL80211_VENDOR_ID,
 	      .subcmd = QCA_NL80211_VENDOR_SUBCMD_EXTENDED_MONITOR,
+	},
+	[QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS_INDEX] = {
+		.vendor_id = QCA_NL80211_VENDOR_ID,
+		.subcmd = QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS,
 	},
 	[QCA_NL80211_VENDOR_SUBCMD_TPC_EIRP_EVENT_INDEX] = {
 		.vendor_id = QCA_NL80211_VENDOR_ID,

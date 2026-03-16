@@ -117,6 +117,32 @@ struct ath12k_vendor_ch_switch_attrs {
 };
 
 /**
+ * enum ath12k_wifistats_fw_moduleid - Firmware stats module identifiers.
+ *
+ * Passed as the cmdid (QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_COMMAND) when
+ * sending QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS to identify which stats
+ * subsystem is being requested.  Values must stay in sync with the userspace
+ * wifistats_fw_moduleid enum.
+ *
+ * @ATH12K_WIFISTATS_HTT_FW_STATS:     HTT firmware statistics
+ * @ATH12K_WIFISTATS_WMI_FW_STATS:     WMI control-path statistics
+ * @ATH12K_WIFISTATS_WMI_HALPHY_STATS: WMI HAL-PHY statistics
+ */
+enum ath12k_wifistats_fw_moduleid {
+	ATH12K_WIFISTATS_HTT_FW_STATS        = 0,
+	ATH12K_WIFISTATS_WMI_FW_STATS        = 1,
+	ATH12K_WIFISTATS_WMI_HALPHY_STATS    = 2,
+	ATH12K_WIFISTATS_GET_TARGET_PDEV_ID  = 3,
+	ATH12K_WIFISTATS_MAX_FW_STATS_ID,
+};
+
+/*
+ * Not yet part of the upstream qca-vendor.h qca_nl80211_vendor_events enum,
+ * so it is defined locally here.
+ */
+#define QCA_NL80211_VENDOR_SUBCMD_WIFI_FW_STATS_INDEX 30
+
+/**
  * ath12k_vendor_send_power_update_complete - Send 6 GHz power update complete
  * vendor NL event to the application.
  *
@@ -322,4 +348,5 @@ struct ath12k_cotdma_e2e_entry {
 	 (submode) == QCA_WLAN_VENDOR_ATTR_VAP_SUBMODE_ETH_OFFLOAD_MESH ||\
 	 (submode) == QCA_WLAN_VENDOR_ATTR_VAP_SUBMODE_RAW_MODE_MESH)
 
+int ath12k_wifistats_send_nl_reply(struct ath12k_base *ab, struct sk_buff *skb);
 #endif

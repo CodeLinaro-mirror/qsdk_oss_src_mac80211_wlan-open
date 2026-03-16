@@ -4173,6 +4173,8 @@ static ssize_t ath12k_write_wmi_ctrl_path_stats(struct file *file,
 	if (!arg.action)
 		return -EINVAL;
 
+	arg.req_id = ATH12K_WMI_STATS_MAGIC_VALUE;
+
 	guard(mutex)(&ah->hw_mutex);
 	ret = ath12k_wmi_send_wmi_ctrl_stats_cmd(ar, &arg);
 	return ret ? ret : count;

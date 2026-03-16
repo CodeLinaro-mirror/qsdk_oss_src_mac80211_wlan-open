@@ -13,6 +13,7 @@
 #define ATH12K_HTT_STATS_COOKIE_MSB		GENMASK_ULL(63, 32)
 #define ATH12K_HTT_STATS_MAGIC_VALUE		0xF0F0F0F0
 #define ATH12K_HTT_STATS_MAX_RETRIES		3
+#define ATH12K_HTT_WIFISTATS_REQUEST_MAX	20
 #define ATH12K_HTT_STATS_SUBTYPE_MAX		16
 #define ATH12K_HTT_MAX_STRING_LEN		256
 #define ATH12K_HTT_STATS_MGMT_FRM_TYPE_MAX	16
@@ -28,10 +29,25 @@
 void ath12k_debugfs_htt_stats_register(struct ath12k *ar);
 
 #ifdef CPTCFG_ATH12K_DEBUGFS
+void ath12k_wifistats_htt_resp_process(struct ath12k_base *ab, struct sk_buff *skb);
+void ath12k_wifistats_htt_ext_stats_handler(struct ath12k_base *ab, struct sk_buff *skb);
+bool ath12k_is_debugfs_htt_stats_req(struct sk_buff *skb);
 void ath12k_debugfs_htt_ext_stats_handler(struct ath12k_base *ab,
 					  struct sk_buff *skb);
 int ath12k_debugfs_htt_stats_req(struct ath12k *ar, bool wiphy_locked);
 #else /* CPTCFG_ATH12K_DEBUGFS */
+static inline void ath12k_wifistats_htt_resp_process(struct ath12k_base *ab,
+						      struct sk_buff *skb)
+{
+}
+static inline void ath12k_wifistats_htt_ext_stats_handler(struct ath12k_base *ab,
+							   struct sk_buff *skb)
+{
+}
+static inline bool ath12k_is_debugfs_htt_stats_req(struct sk_buff *skb)
+{
+	return false;
+}
 static inline void ath12k_debugfs_htt_ext_stats_handler(struct ath12k_base *ab,
 							struct sk_buff *skb)
 {
