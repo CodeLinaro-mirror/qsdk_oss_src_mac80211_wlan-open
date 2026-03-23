@@ -7,7 +7,12 @@
 
 #include <linux/ath_memdebug.h>
 
-#define dma_alloc_coherent(dev, len, handle, flags)		ath_dma_alloc_coherent(dev, len, handle, flags, __LINE__, __func__);
-#define dma_free_coherent(dev, size, cpu_addr, dma_handle)	ath_dma_free_coherent(dev, size, cpu_addr, dma_handle);
+#define dma_alloc_coherent(dev, len, handle, flags) \
+	ath_dma_alloc_coherent(dev, len, handle, flags, __LINE__, __func__)
+#define dma_free_coherent(dev, size, cpu_addr, dma_handle) \
+	ath_dma_free_coherent(dev, size, cpu_addr, dma_handle)
+
+#define dmam_alloc_attrs(dev, size, dma_handle, gfp, attrs) \
+	ath_dmam_alloc_attrs(dev, size, dma_handle, gfp, attrs, __LINE__, __func__)
 
 #endif /* __ATHDEBUG_DMA_MAPPING_H */
