@@ -3957,6 +3957,7 @@ static inline const u8 *ieee80211_bss_get_ie(struct cfg80211_bss *bss, u8 id)
  *	the interface address is included as the MLD address and the
  *	necessary link (with the given link_id) will be created (and
  *	given an MLD address) by the driver
+ * @flags: authentication flags from enum cfg80211_assoc_req_flags
  * @ap_mld_addr: AP MLD address in case of authentication request with
  *	an AP MLD, valid iff @link_id >= 0
  * @smd_params: AP SMD parameters
@@ -3974,6 +3975,7 @@ struct cfg80211_auth_request {
 	const u8 *auth_data;
 	size_t auth_data_len;
 	s8 link_id;
+	u32 flags;
 	const u8 *ap_mld_addr;
 	struct cfg80211_smd_params smd_params;
 	/* force_bw: max channel width requested by userspace; 0 = no restriction */

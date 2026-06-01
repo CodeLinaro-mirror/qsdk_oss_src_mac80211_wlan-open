@@ -6990,10 +6990,12 @@ ieee80211_determine_our_sta_mode_auth(struct ieee80211_sub_if_data *sdata,
 				      bool wmm_used,
 				      struct ieee80211_conn_settings *conn)
 {
-	ieee80211_determine_our_sta_mode(sdata, sband, NULL, wmm_used,
-					 req->link_id > 0 ? req->link_id : 0,
-					 conn);
+	struct cfg80211_assoc_request assoc_req = {
+		.flags = req->flags,
+	};
 
+	ieee80211_determine_our_sta_mode(sdata, sband, &assoc_req,
+					 wmm_used, req->link_id, conn);
 	/* force_bw: cap bw_limit at user-configured maximum after hw derivation */
 	ieee80211_apply_sta_max_bw(sdata, conn);
 }
