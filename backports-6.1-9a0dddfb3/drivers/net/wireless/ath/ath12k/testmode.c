@@ -61,7 +61,18 @@ void ath12k_fwlog_write(struct ath12k_base *ab, u8 *data, int len)
 		return;
 	}
 
-	if (ab->ag->mlo_capable) {
+	if (ath12k_scan_radio_supported(pdev)) {
+		/* Use scan pdev's radio_idx to get the correct extended index
+		 * from the radio index.
+		 */
+		ret = nla_put_u8(nl_skb, ATH_TM_ATTR_LINK_IDX,
+				 ATH12K_MAX_SOCS + ar->radio_idx);
+		if (ret) {
+			ath12k_warn(ab, "failed to put radio type to nl: %d\n", ret);
+			kfree_skb(nl_skb);
+			return;
+		}
+	} else if (ab->ag->mlo_capable) {
 		ret = nla_put_u8(nl_skb, ATH_TM_ATTR_LINK_IDX, ar->radio_idx);
 		if (ret) {
 			ath12k_warn(ab, "failed to put link idx wmi event to nl: %d\n", ret);
