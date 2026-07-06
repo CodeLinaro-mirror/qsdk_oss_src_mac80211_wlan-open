@@ -8772,6 +8772,28 @@ ieee80211_get_unsol_bcast_probe_resp_tmpl(struct ieee80211_hw *hw,
 					  unsigned int link_id);
 
 /**
+ * ieee80211_get_probe_resp_tmpl - Get solicited probe response template.
+ * @hw: pointer obtained from ieee80211_alloc_hw().
+ * @vif: &struct ieee80211_vif pointer from the add_interface callback.
+ * @link_id: Link for which the template is requested. link_id 0
+ *	can be used for non-MLO vif or the corresponding link_id for MLO.
+ *
+ * Returns the cached probe response template built from
+ * NL80211_ATTR_PROBE_RESP. The caller must provide the template with a
+ * zeroed DA field. mac80211 preserves the template bytes; the driver
+ * selects the DA according to the AP policy, patching it to the SA of the
+ * incoming probe request for directed responses or using broadcast for a
+ * broadcast response.
+ * The driver is responsible for freeing the returned skb.
+ *
+ * Return: Solicited probe response template skb. %NULL on error.
+ */
+struct sk_buff *
+ieee80211_get_probe_resp_tmpl(struct ieee80211_hw *hw,
+			      struct ieee80211_vif *vif,
+			      unsigned int link_id);
+
+/**
  * ieee80211_obss_color_collision_notify - notify userland about a BSS color
  * collision.
  * @link_id: valid link_id during MLO or 0 for non-MLO

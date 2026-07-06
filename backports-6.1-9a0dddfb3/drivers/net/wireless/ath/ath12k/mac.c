@@ -7777,6 +7777,15 @@ static void ath12k_mac_remove_link_interface(struct ieee80211_hw *hw,
 	ath12k_mac_remove_link_interface_extn(arvif);
 #endif /* CPTCFG_QCN_EXTN */
 
+	/* Free cached probe response template if present */
+	spin_lock_bh(&ar->data_lock);
+	dev_kfree_skb(arvif->probe_resp_tmpl);
+	arvif->probe_resp_tmpl = NULL;
+	spin_unlock_bh(&ar->data_lock);
+	ath12k_info(ar->ab,
+		    "mac vdev %d probe resp template freed on removal\n",
+		    arvif->vdev_id);
+
 	ath12k_debugfs_remove_interface(arvif);
 	ret = ath12k_mac_vdev_delete(ar, arvif);
 	if (ret)
@@ -8126,6 +8135,56 @@ ath12k_mac_op_change_vif_links(struct ieee80211_hw *hw,
 	return 0;
 }
 EXPORT_SYMBOL(ath12k_mac_op_change_vif_links);
+
+/**
+ * ath12k_mac_update_probe_resp_tmpl - cache solicited probe response template
+ * @arvif: link vif for the AP
+ *
+ * Called when BSS_CHANGED_AP_PROBE_RESP fires. Fetches the probe response
+ * template stored by mac80211 in link->u.ap.probe_resp (populated via
+ * NL80211_ATTR_PROBE_RESP in NL80211_CMD_SET_BEACON) and caches a copy in
+ * arvif->probe_resp_tmpl under ar->data_lock.
+ *
+ * The template supplied by hostapd has a zeroed DA field. mac80211
+ * preserves the template bytes. ath12k_probe_req_use_tmpl() selects the
+ * destination from the current channel and hidden-SSID state and patches
+ * the DA at TX time.
+ *
+ * Context: wiphy mutex must be held by the caller. Both callers
+ * (bss_info_changed and remove_link_interface) are mac80211 callbacks
+ * that always run with the wiphy mutex held, so they are mutually
+ * exclusive. ar->data_lock additionally serialises the pointer swap
+ * against the BH RX fast-path (ath12k_probe_req_use_tmpl).
+ */
+static void
+ath12k_mac_update_probe_resp_tmpl(struct ath12k_link_vif *arvif)
+{
+	struct ath12k *ar = arvif->ar;
+	struct ieee80211_hw *hw = ath12k_ar_to_hw(ar);
+	struct ieee80211_vif *vif = ath12k_ahvif_to_vif(arvif->ahvif);
+	struct sk_buff *tmpl, *old;
+
+	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
+
+	if (arvif->ahvif->vdev_type != WMI_VDEV_TYPE_AP)
+		return;
+
+	/* Fetch a fresh skb copy from mac80211's cached template */
+	tmpl = ieee80211_get_probe_resp_tmpl(hw, vif, arvif->link_id);
+
+	spin_lock_bh(&ar->data_lock);
+	old = arvif->probe_resp_tmpl;
+	arvif->probe_resp_tmpl = tmpl;
+	spin_unlock_bh(&ar->data_lock);
+
+	dev_kfree_skb(old);
+
+	ath12k_info(ar->ab,
+		    "vdev %d link %d bssid %pM prb_rsp tmpl %s len %u bytes\n",
+		    arvif->vdev_id, arvif->link_id, arvif->bssid,
+		    tmpl ? "updated" : "cleared",
+		    tmpl ? tmpl->len : 0u);
+}
 
 static int ath12k_mac_fils_discovery(struct ath12k_link_vif *arvif,
 				     struct ieee80211_bss_conf *info)
@@ -11079,7 +11138,9 @@ skip_pending_tx_vdev_up:
 		ahvif->u.ap.ssid_len = vif->cfg.ssid_len;
 		if (vif->cfg.ssid_len)
 			memcpy(ahvif->u.ap.ssid, vif->cfg.ssid, vif->cfg.ssid_len);
+		spin_lock_bh(&ar->data_lock);
 		ahvif->u.ap.hidden_ssid = info->hidden_ssid;
+		spin_unlock_bh(&ar->data_lock);
 	}
 
 	if (changed & BSS_CHANGED_BSSID && !is_zero_ether_addr(info->bssid))
@@ -11397,6 +11458,13 @@ skip_pending_tx_vdev_up:
 			ath12k_mac_sta_bss_color_collision_config(ar,
 								  arvif);
 		}
+	}
+
+	if (changed & BSS_CHANGED_AP_PROBE_RESP) {
+		ath12k_info(ar->ab,
+			    "vdev %d BSS_CHANGED_AP_PROBE_RESP received\n",
+			    arvif->vdev_id);
+		ath12k_mac_update_probe_resp_tmpl(arvif);
 	}
 
 	if (changed & BSS_CHANGED_FILS_DISCOVERY ||
@@ -33363,6 +33431,13 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
 		    }
 		}
 	}
+
+#ifdef CPTCFG_QCN_EXTN
+	if (ar->ab->cfg_ctx &&
+	    ath12k_cfg_get(ar->ab, ATH12K_CFG_PROBE_RESP_TMPL_ENABLE))
+		wiphy_ext_feature_set(wiphy,
+				      NL80211_EXT_FEATURE_PROBE_RESP_TMPL_OFFLOAD);
+#endif
 
 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_PUNCT);
 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL);

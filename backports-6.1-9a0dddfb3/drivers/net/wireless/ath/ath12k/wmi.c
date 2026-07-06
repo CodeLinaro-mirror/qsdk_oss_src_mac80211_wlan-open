@@ -14052,6 +14052,290 @@ static bool ath12k_bcast_probe_rl_check(struct ath12k *ar, const u8 *sa)
 	return false;
 }
 
+/*
+ *
+ * ath12k_probe_req_use_tmpl - fast-path probe response via cached template
+ * @ar:      radio context
+ * @req_skb: full probe request skb (consumed on success)
+ * @rx_freq: frequency on which the probe request was received
+ *
+ * Called from ath12k_mgmt_rx_event() for every probe request frame.
+ * Handles broadcast probe requests (addr3 = ff:ff:ff:ff:ff:ff), which
+ * are the common case forwarded by firmware to the host.
+ *
+ * For non-6GHz (5 GHz / 2.4 GHz), the probe response DA = req->addr2
+ * (unicast to the scanning STA). For a visible-SSID 6 GHz BSS, the DA is
+ * broadcast. The template has DA zeroed; we select and patch it here
+ * before TX.
+ *
+ * Fast-path eligibility requires ALL of:
+ *   - Broadcast probe request (addr3 == ff:ff:ff:ff:ff:ff)
+ *   - No P2P vendor IE (OUI 50:6f:9a type 09)
+ *   - No WLAN_EID_EXT_KNOWN_BSSID (EID=255 ext-EID=57)
+ *   - No ML probe request element (EID=255 ext-EID=107 type=PREQ)
+ *   - At least one AP arvif with a cached template on the RX frequency
+ *
+ * On success: patches DA, enqueues response, frees req_skb, returns true.
+ * On failure or ineligibility: returns false
+ * Context: rcu_read_lock() held by caller; takes ar->data_lock internally.
+ */
+static bool
+ath12k_probe_req_use_tmpl(struct ath12k *ar, struct sk_buff *req_skb,
+			  u32 rx_freq)
+{
+	struct ieee80211_hdr *hdr = (struct ieee80211_hdr *)req_skb->data;
+	struct ath12k_link_vif *arvif;
+	struct ieee80211_channel *chan;
+	bool found = false;
+	bool tx_ok = false;
+	bool ssid_seen = false;
+	bool probe_resp_bcast;
+	struct sk_buff *resp_skb;
+	struct ieee80211_hdr *resp_hdr;
+	struct ath12k_skb_cb *skb_cb;
+	const u8 *ie, *ie_end;
+	u16 ml_ctrl;
+	int ret;
+
+#ifdef CPTCFG_QCN_EXTN
+	if (!ar->ab->cfg_ctx ||
+	    !ath12k_cfg_get(ar->ab, ATH12K_CFG_PROBE_RESP_TMPL_ENABLE))
+		return false;
+#else
+	return false;
+#endif
+
+	ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+		   "probe_resp_tmpl: received probe request SA=%pM BSSID=%pM len=%u\n",
+		   hdr->addr2, hdr->addr3, req_skb->len);
+
+	/* Fast-path handles broadcast probe requests only.
+	 * Firmware handles unicast (directed) probes autonomously
+	 * and does not forward them to the host
+	 */
+	if (!is_broadcast_ether_addr(hdr->addr3)) {
+		ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+			   "probe_resp_tmpl: skip non-broadcast BSSID=%pM\n",
+			   hdr->addr3);
+		return false;
+	}
+
+	/* ---- Edge-case IE scan ----------------------------------------
+	 * Four conditions require the full hostapd round-trip:
+	 *
+	 * 1. Non-wildcard SSID
+	 *    -> hostapd must perform per-BSS SSID matching.
+	 *
+	 * 2. P2P vendor IE (OUI 50:6f:9a, type 09)
+	 *    -> hostapd includes p2p_probe_resp_ie only when is_p2p is set.
+	 *
+	 * 3. WLAN_EID_EXT_KNOWN_BSSID (EID=255 / ext-EID=57)
+	 *    -> changes MBSSID IE content and Ext Capab bit 80.
+	 *
+	 * 4. ML probe request element (EID=255 / ext-EID=107,
+	 *    ML control type bits[2:0] == IEEE80211_ML_CONTROL_TYPE_PREQ=1)
+	 *    -> per-link STA profiles in ML IE vary per requested link set.
+	 * ---------------------------------------------------------------
+	 * ie and ie_end are both derived from req_skb->data, so they are
+	 * always consistent even if the caller adjusted skb->data.
+	 */
+	ie     = (const u8 *)hdr + ieee80211_hdrlen(hdr->frame_control);
+	ie_end = (const u8 *)req_skb->data + req_skb->len;
+
+	while (ie + 2 <= ie_end) {
+		u8 eid  = ie[0];
+		u8 elen = ie[1];
+
+		if (ie + 2 + elen > ie_end) {
+			ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+				   "probe_resp_tmpl: malformed IE eid=%u len=%u skb=%u off=%td rem=%td\n",
+				   eid, elen, req_skb->len,
+				   ie - (const u8 *)req_skb->data, ie_end - ie);
+			ath12k_dbg_dump(ar->ab, ATH12K_DBG_MGMT, NULL,
+				 "probe_resp_tmpl: malformed frame: ",
+				 req_skb->data,
+				 min_t(unsigned int, req_skb->len, 256));
+			return false;
+		}
+
+		/* Only handle wildcard SSID probe requests here. Requests for a
+		 * specific SSID must go through mac80211/hostapd so each BSS can
+		 * perform the normal SSID matching.
+		 */
+		if (eid == WLAN_EID_SSID) {
+			if (ssid_seen || elen != 0) {
+				ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+					   "probe_resp_tmpl: skip non-wildcard or duplicate SSID IE\n");
+				return false;
+			}
+			ssid_seen = true;
+		}
+
+		/* Edge case 2: P2P vendor IE */
+		if (eid == WLAN_EID_VENDOR_SPECIFIC && elen >= 4 &&
+		    ie[2] == 0x50 && ie[3] == 0x6f &&
+		    ie[4] == 0x9a && ie[5] == 0x09) {
+			ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+				   "probe_resp_tmpl: skip P2P probe request\n");
+			return false;
+		}
+
+		if (eid == WLAN_EID_EXTENSION && elen >= 1) {
+			u8 ext_eid = ie[2];
+
+			if (ext_eid == WLAN_EID_EXT_SHORT_SSID_LIST)
+				return false;
+
+			/* Edge case 3: Known BSSID IE */
+			if (ext_eid == WLAN_EID_EXT_KNOWN_BSSID) {
+				ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+					   "probe_resp_tmpl: skip Known-BSSID probe request\n");
+				return false;
+			}
+
+			/* Edge case 4: ML probe request element */
+			if (ext_eid == WLAN_EID_EXT_EHT_MULTI_LINK && elen >= 3) {
+				ml_ctrl = get_unaligned_le16(ie + 3);
+				if (u16_get_bits(ml_ctrl, IEEE80211_ML_CONTROL_TYPE) ==
+				    IEEE80211_ML_CONTROL_TYPE_PREQ) {
+					ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+						   "probe_resp_tmpl: skip ML PREQ request\n");
+					return false;
+				}
+			}
+		}
+
+		ie += 2 + elen;
+	}
+
+	if (ie != ie_end)
+		return false;
+
+	if (!ssid_seen) {
+		ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+			   "probe_resp_tmpl: no wildcard SSID IE skb=%u off=%td rem=%td\n",
+			   req_skb->len,
+			   ie - (const u8 *)req_skb->data, ie_end - ie);
+		return false;
+	}
+
+	/* ---- Send a response for every AP vif with a cached template --
+	 * mac80211 would normally duplicate the probe request skb for each
+	 * AP vif on the channel (via ieee80211_rx_for_interface). Since we
+	 * intercept before ieee80211_rx_ni(), we must replicate that
+	 * behaviour ourselves: iterate all AP arvifs on this radio and
+	 * send one probe response per vif that has a template cached.
+	 *
+	 * Locking discipline:
+	 *   ar->data_lock is a BH spinlock that protects probe_resp_tmpl
+	 *   and the arvifs list.  ath12k_mac_mgmt_tx() must NOT be called
+	 *   while holding data_lock because it enqueues to wmi_mgmt_tx_queue
+	 *   and calls wiphy_work_queue(), which increases lock hold time and
+	 *   risks deadlock if any code path in mgmt_tx ever re-acquires
+	 *   data_lock.
+	 *
+	 *   Pattern: build a local tx_list of fully-prepared skbs under the
+	 *   lock (skb_copy + DA patch + skb_cb fill), release the lock, then
+	 *   transmit each skb outside the lock.
+	 * ----------------------------------------------------------------
+	 */
+	struct sk_buff_head tx_list;
+
+	skb_queue_head_init(&tx_list);
+
+	spin_lock_bh(&ar->data_lock);
+	list_for_each_entry(arvif, &ar->arvifs, list) {
+		chan = READ_ONCE(arvif->chanctx.def.chan);
+		if (arvif->ahvif->vdev_type != WMI_VDEV_TYPE_AP ||
+		    !arvif->is_up ||
+		    arvif->ahvif->u.ap.hidden_ssid ||
+		    !arvif->probe_resp_tmpl ||
+		    !chan ||
+		    chan->center_freq != rx_freq)
+			continue;
+
+		/* Copy template under lock (GFP_ATOMIC - BH context).
+		 * The copy is private to this call; no further lock needed.
+		 */
+		resp_skb = skb_copy(arvif->probe_resp_tmpl, GFP_ATOMIC);
+		if (!resp_skb) {
+			ath12k_warn(ar->ab,
+				    "probe_resp_tmpl: skb_copy failed for vdev %d\n",
+				    arvif->vdev_id);
+			continue;
+		}
+
+		/* Select the DA according to the AP policy. Visible-SSID 6 GHz
+		 * wildcard responses are broadcast; other responses are directed
+		 * to the scanning STA. Done under lock so the policy and arvif
+		 * remain stable.
+		 */
+		resp_hdr = (struct ieee80211_hdr *)resp_skb->data;
+		probe_resp_bcast =
+			chan->band == NL80211_BAND_6GHZ &&
+			!arvif->ahvif->u.ap.hidden_ssid;
+		if (probe_resp_bcast)
+			eth_broadcast_addr(resp_hdr->addr1);
+		else
+			ether_addr_copy(resp_hdr->addr1, hdr->addr2);
+
+		/* Set up skb control block for mgmt TX path.
+		 * Must be done under lock while arvif fields are stable.
+		 */
+		skb_cb = ATH12K_SKB_CB(resp_skb);
+		memset(skb_cb, 0, sizeof(*skb_cb));
+		skb_cb->vif     = ath12k_ahvif_to_vif(arvif->ahvif);
+		skb_cb->link_id = arvif->link_id;
+
+		ath12k_dbg(ar->ab, ATH12K_DBG_WMI,
+			   "probe_resp_tmpl: fast-path vdev %d bssid %pM DA=%pM len=%u\n",
+			   arvif->vdev_id, arvif->bssid,
+			   resp_hdr->addr1, resp_skb->len);
+
+		/* Enqueue to local list; tx_list is stack-local so no lock. */
+		__skb_queue_tail(&tx_list, resp_skb);
+		found = true;
+	}
+	spin_unlock_bh(&ar->data_lock);
+
+	/* Transmit all prepared skbs outside data_lock.
+	 * ath12k_mac_mgmt_tx() enqueues to wmi_mgmt_tx_queue and calls
+	 * wiphy_work_queue() — neither of which may be called under
+	 * data_lock
+	 */
+	while ((resp_skb = __skb_dequeue(&tx_list)) != NULL) {
+		ret = ath12k_mac_mgmt_tx(ar, resp_skb, true /* is_prb_rsp */);
+		if (ret) {
+			ath12k_dbg(ar->ab, ATH12K_DBG_WMI,
+				   "probe_resp_tmpl: mgmt_tx failed (%d)\n",
+				   ret);
+			dev_kfree_skb(resp_skb);
+		} else {
+			ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+				   "probe_resp_tmpl: mgmt_tx succeeded\n");
+#ifdef CPTCFG_ATH12K_DEBUGFS
+			atomic_inc(&ar->debug.bcast_probe_ol_cnt);
+#endif /* CPTCFG_ATH12K_DEBUGFS */
+			tx_ok = true;
+		}
+	}
+
+	/* Best-effort fast path: once at least one response is queued,
+	 * consume the request even if another response could not be queued.
+	 * Falling back to mac80211 after partial success could duplicate
+	 * responses already queued by this path.
+	 */
+	ath12k_dbg(ar->ab, ATH12K_DBG_MGMT,
+		   "probe_resp_tmpl: completed found=%d tx_ok=%d\n",
+		   found, tx_ok);
+
+	if (!found || !tx_ok)
+		return false;
+
+	dev_kfree_skb(req_skb);
+	return true;
+}
+
 /* Note: called under rcu_read_lock() */
 static void ath12k_update_peer_tx_ba_params(struct ath12k *ar,
 					    struct ieee80211_vif *vif,
@@ -14631,6 +14915,16 @@ skip_mgmt_stats:
 		   "event mgmt rx freq %d band %d snr %d, rate_idx %d\n",
 		   status->freq, status->band, status->signal,
 		   status->rate_idx);
+
+	/* Probe response template fast-path:
+	 * If a template is cached for the target AP vif and the probe
+	 * request carries no edge-case IEs, respond directly without
+	 * the nl80211 round-trip. ath12k_probe_req_use_tmpl() consumes
+	 * skb on success.
+	 */
+	if (ieee80211_is_probe_req(hdr->frame_control) &&
+	    ath12k_probe_req_use_tmpl(ar, skb, status->freq))
+		goto exit;
 
 	if (ath12k_mac_mgmt_need_smd_sta_session_ctx(skb) &&
 	    !ath12k_smd_collect_sta_session_ctx(ar, skb)) {

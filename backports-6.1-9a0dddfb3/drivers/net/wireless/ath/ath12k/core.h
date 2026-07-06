@@ -1099,6 +1099,9 @@ struct ath12k_link_vif {
 	bool pending_tx_vdev_up;
 	u32 tx_vdev_id;
 	struct ath12k_prb_resp_tmpl_ml_info ml_info;
+
+	struct sk_buff *probe_resp_tmpl;
+
 	bool ftm_responder;
 	/* will be saved to use during recovery */
 	struct ieee80211_key_conf *keys[WMI_MAX_KEY_INDEX + 1];
@@ -2054,6 +2057,8 @@ struct ath12k_debug {
 	u32 pktlog_mode;
 	u32 pktlog_filter;
 	struct dentry *debugfs_nrp;
+
+	atomic_t bcast_probe_ol_cnt;
 };
 
 enum ath12k_fw_recovery_option {

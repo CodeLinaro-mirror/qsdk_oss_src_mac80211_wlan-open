@@ -7926,7 +7926,27 @@ static ssize_t ath12k_write_bcast_probe_rl_stats(struct file *file,
 static const struct file_operations fops_bcast_probe_rl_stats = {
 	.read  = ath12k_read_bcast_probe_rl_stats,
 	.write = ath12k_write_bcast_probe_rl_stats,
-	.open = ath12k_debugfs_open,
+	.open  = simple_open,
+	.owner = THIS_MODULE,
+	.llseek = default_llseek,
+};
+
+static ssize_t ath12k_read_bcast_probe_ol_stats(struct file *file,
+						char __user *user_buf,
+						size_t count, loff_t *ppos)
+{
+	struct ath12k *ar = file->private_data;
+	char buf[64];
+	int len;
+
+	len = scnprintf(buf, sizeof(buf), "%u\n",
+			atomic_read(&ar->debug.bcast_probe_ol_cnt));
+	return simple_read_from_buffer(user_buf, count, ppos, buf, len);
+}
+
+static const struct file_operations fops_bcast_probe_ol_stats = {
+	.read  = ath12k_read_bcast_probe_ol_stats,
+	.open  = simple_open,
 	.owner = THIS_MODULE,
 	.llseek = default_llseek,
 };
@@ -8144,6 +8164,10 @@ void ath12k_debugfs_register(struct ath12k *ar)
 	debugfs_create_file("gas_rl_stats", 0644,
 			    ar->debug.debugfs_pdev, ar,
 			    &fops_gas_rl_stats);
+	/* Probe response template offload stats */
+	debugfs_create_file("bcast_probe_ol_stats", 0400,
+			    ar->debug.debugfs_pdev, ar,
+			    &fops_bcast_probe_ol_stats);
 }
 
 struct ath12k_srng_stats_priv {
