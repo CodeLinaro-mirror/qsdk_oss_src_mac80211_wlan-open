@@ -23,6 +23,332 @@
 #include "qcn_extns/ath12k_cmn_extn.h"
 #endif
 
+/**
+ * ath12k_dp_mon_count_desc_states() - Walk the pool array and tally per-state
+ * counts into @counts.
+ *
+ * Walking the flat pool array is the only way to count descriptors in states
+ * that are NOT on any software list:
+ *   TO_HW        : submitted to HW ring, removed from all lists.
+ *   REPLENISH    : on a stack-local list inside list_cut_nodes on another CPU.
+ *   H_REPLENISH_ERR: alloc/DMA failure, returned to free_list with error mark.
+ *
+ * Must be called with dp_mon->mon_desc_lock held.
+ */
+static void ath12k_dp_mon_count_desc_states(struct ath12k_dp_mon_desc *pool,
+					    int pool_size,
+					    struct ath12k_dp_mon_desc_counts *counts)
+{
+	int i;
+
+	for (i = 0; i < pool_size; i++) {
+		counts->total++;
+		switch (pool[i].in_use) {
+		case DP_MON_DESC_TO_HW:
+			counts->to_hw++;
+			break;
+		case DP_MON_DESC_STATUS_REAP:
+			counts->status_reap++;
+			break;
+		case DP_MON_DESC_PACKET_REAP:
+			counts->packet_reap++;
+			break;
+		case DP_MON_DESC_H_PROC_ERR:
+			counts->h_proc_err++;
+			break;
+		case DP_MON_DESC_REPLENISH:
+			counts->replenish++;
+			break;
+		case DP_MON_DESC_H_REPLENISH_ERR:
+			counts->h_replenish_err++;
+			break;
+		default:
+			counts->unknown++;
+			break;
+		}
+	}
+}
+
+/* Width of the separator line used in all mon_diag blocks. */
+#define MON_DIAG_SEP \
+	"[mon_diag] ============================================================\n"
+#define MON_DIAG_DIV \
+	"[mon_diag] ------------------------------------------------------------\n"
+
+/* Integer percentage helper: avoids division-by-zero. */
+static inline int mon_diag_pct(int n, int total)
+{
+	return total ? (n * 100) / total : 0;
+}
+
+static void
+ath12k_dp_mon_diagnose_free_list_empty(struct ath12k_dp *dp,
+				       const struct ath12k_dp_mon_desc_counts *counts,
+				       bool free_list_empty,
+				       int hw_ring_free,
+				       int bufs_max)
+{
+	struct ath12k_base *ab = dp->ab;
+	int reap_total = counts->status_reap + counts->packet_reap;
+	int pdev_idx;
+
+	ath12k_err(ab, "[mon_diag] ring_free=%d bufs_max=%d free_list_empty=%d\n",
+		   hw_ring_free, bufs_max, free_list_empty);
+	/* ---- per-state tally ---- */
+	ath12k_err(ab, MON_DIAG_DIV);
+	ath12k_err(ab, "[mon_diag] STATE TALLY\n");
+	ath12k_err(ab, "[mon_diag]   TO_HW          : %5d  (%3d%%)\n",
+		   counts->to_hw,
+		   mon_diag_pct(counts->to_hw, counts->total));
+	ath12k_err(ab, "[mon_diag]   STATUS_REAP    : %5d  (%3d%%)\n",
+		   counts->status_reap,
+		   mon_diag_pct(counts->status_reap, counts->total));
+	ath12k_err(ab, "[mon_diag]   PACKET_REAP    : %5d  (%3d%%)\n",
+		   counts->packet_reap,
+		   mon_diag_pct(counts->packet_reap, counts->total));
+	ath12k_err(ab, "[mon_diag]   H_PROC_ERR     : %5d  (%3d%%)\n",
+		   counts->h_proc_err,
+		   mon_diag_pct(counts->h_proc_err, counts->total));
+	ath12k_err(ab, "[mon_diag]   REPLENISH      : %5d  (%3d%%)\n",
+		   counts->replenish,
+		   mon_diag_pct(counts->replenish, counts->total));
+	ath12k_err(ab, "[mon_diag]   H_REPLENISH_ERR: %5d  (%3d%%)\n",
+		   counts->h_replenish_err,
+		   mon_diag_pct(counts->h_replenish_err, counts->total));
+	ath12k_err(ab, "[mon_diag]   FREE(in_use=0) : %5d  (%3d%%)\n",
+		   counts->unknown,
+		   mon_diag_pct(counts->unknown, counts->total));
+	ath12k_err(ab, "[mon_diag]   ----------------------------------------\n");
+	ath12k_err(ab, "[mon_diag]   total=%d  LEAK=%d%s\n",
+		   counts->total,
+		   (counts->unknown > 0 && free_list_empty)
+			   ? counts->unknown : 0,
+		   (counts->unknown > 0 && free_list_empty)
+			   ? "  *** descriptors have in_use=0 but are NOT on free_list"
+			   : "");
+
+	/* ---- per-radio descriptor stats ---- */
+	ath12k_err(ab, MON_DIAG_DIV);
+	ath12k_err(ab, "[mon_diag] PER-RADIO DESCRIPTOR STATS\n");
+	for (pdev_idx = 0; pdev_idx < ab->num_radios; pdev_idx++) {
+		struct ath12k *ar = ab->pdevs[pdev_idx].ar;
+		const struct ath12k_pdev_mon_dp_stats *mon_stats;
+
+		if (!ar || !ar->dp.dp_mon_pdev)
+			continue;
+
+		mon_stats = &ar->dp.dp_mon_pdev->mon_stats;
+
+		ath12k_err(ab, "[mon_diag]   radio%d:\n", pdev_idx);
+		ath12k_err(ab,
+			   "[mon_diag]    status frags reap=%-6u process=%-6u free=%-6u\n",
+			   mon_stats->status_buf_reaped,
+			   mon_stats->status_buf_processed,
+			   mon_stats->status_buf_free);
+		ath12k_err(ab,
+			   "[mon_diag]   pkt frags proc=%-6u free=%-6u to_mac80211=%-6u truncated=%-6u\n",
+			   mon_stats->pkt_tlv_processed,
+			   mon_stats->pkt_tlv_free,
+			   mon_stats->pkt_tlv_to_mac80211,
+			   mon_stats->pkt_tlv_truncated);
+		ath12k_err(ab,
+			   "[mon_diag]   ring desc empty=%-6u flush=%-6u truncated=%-6u droptlv=%-6u\n",
+			   mon_stats->ring_desc_empty,
+			   mon_stats->ring_desc_flush,
+			   mon_stats->ring_desc_trunc,
+			   mon_stats->drop_tlv);
+		ath12k_err(ab,
+			   "[mon_diag]   skb alloc=%-6u free=%-6u to_mac80211=%-6u\n",
+			   mon_stats->num_skb_alloc,
+			   mon_stats->num_skb_free,
+			   mon_stats->num_skb_to_mac80211);
+		ath12k_err(ab,
+			   "[mon_diag]   raw skb=%-6u frag=%-6u eth skb=%-6u frag=%-6u\n",
+			   mon_stats->num_skb_raw,
+			   mon_stats->num_frag_raw,
+			   mon_stats->num_skb_eth,
+			   mon_stats->num_frag_eth);
+		ath12k_err(ab,
+			   "[mon_diag]   ppdu reaped=%-6u processed=%-6u\n",
+			   mon_stats->num_ppdu_reaped,
+			   mon_stats->num_ppdu_processed);
+		ath12k_err(ab,
+			   "[mon_diag]   ppdu desc free_list_empty=%-6u restitch_insuff_frags=%-6u\n",
+			   mon_stats->ppdu_desc_free_list_empty_cnt,
+			   mon_stats->restitch_insuff_frags_cnt);
+	}
+
+	/* ---- root-cause diagnosis ---- */
+	ath12k_err(ab, MON_DIAG_DIV);
+
+	if (counts->unknown > 0 && free_list_empty) {
+		ath12k_err(ab, "[mon_diag] DESCRIPTOR LEAK\n");
+		ath12k_err(ab,
+			   "[mon_diag] %d descriptor(s) have in_use=0 but are absent from free_list\n",
+			   counts->unknown);
+	}
+	if (counts->h_replenish_err > 0) {
+		ath12k_err(ab,
+			   "[mon_diag] Desc leak in PAGE FRAG ALLOC / DMA MAPPING ERROR\n");
+		ath12k_err(ab,
+			   "[mon_diag] %d descriptor(s) failed page_frag_alloc or dma_map_page\n",
+			   counts->h_replenish_err);
+	}
+	if (reap_total > 0) {
+		ath12k_err(ab, "[mon_diag] Desc leak in PROCESSING PATH BACKUP\n");
+		ath12k_err(ab,
+			   "[mon_diag] %d descriptor(s) stuck in reap states STATUS_REAP=%d PACKET_REAP=%d\n",
+			   reap_total,
+			   counts->status_reap, counts->packet_reap);
+	}
+	if (counts->to_hw > 0) {
+		ath12k_err(ab, "[mon_diag] Desc leak in HW NOT RETURNING BUFFERS\n");
+		ath12k_err(ab, "[mon_diag] all %d descriptor(s) are with HW\n",
+			   counts->to_hw);
+	}
+	if (counts->replenish > 0) {
+		ath12k_err(ab, "[mon_diag] ROOT CAUSE: REPLENISH IN FLIGHT\n");
+		ath12k_err(ab,
+			   "[mon_diag] %d descriptor(s) on stack-local replenish list on another CPU\n",
+			   counts->replenish);
+	}
+	if (counts->h_proc_err > 0) {
+		ath12k_err(ab, "[mon_diag] Desc leak in PROCESSING ERROR PATH\n");
+		ath12k_err(ab, "[mon_diag] %d descriptor(s) are in H_PROC_ERR\n",
+			   counts->h_proc_err);
+	}
+	if (counts->unknown == 0 && counts->to_hw == 0 &&
+	    counts->h_proc_err == 0 && reap_total == 0 &&
+	    counts->replenish == 0 && counts->h_replenish_err == 0) {
+		ath12k_err(ab, "[mon_diag] ROOT CAUSE: UNKNOWN\n");
+		ath12k_err(ab,
+			   "[mon_diag] all %d descriptor(s) accounted for but free_list is empty\n",
+			   counts->total);
+	}
+	ath12k_err(ab, MON_DIAG_SEP);
+}
+
+/**
+ * ath12k_dp_mon_dump_used_list() - One-shot dump of mon_desc_used_list.
+ *
+ * The used_list holds descriptors currently being processed by the
+ * destination ring handler (STATUS_REAP / PACKET_REAP states).  When
+ * the diagnosis points to a processing-path backup, this dump shows
+ * exactly which descriptors are stuck and what their state is.
+ *
+ * Acquires dp_mon->mon_desc_lock only while walking the lists; the
+ * result is logged after the lock is released.
+ */
+static void
+ath12k_dp_mon_dump_used_list(struct ath12k_dp *dp)
+{
+	struct ath12k_base *ab = dp->ab;
+	struct ath12k_dp_mon *dp_mon = dp->dp_mon;
+	struct ath12k_dp_mon_desc *desc;
+	int pdev_idx;
+	int total = 0, status_reap = 0, packet_reap = 0, h_proc_err = 0, unknown = 0;
+
+	if (!ab)
+		return;
+
+	/* Iterate all pdevs so the used-list tally matches the global
+	 * pool STATE TALLY above.  mon_desc_pool is per-chip (shared)
+	 * but mon_desc_used_list is per-pdev.
+	 */
+	spin_lock_bh(&dp_mon->mon_desc_lock);
+	for (pdev_idx = 0; pdev_idx < ab->num_radios; pdev_idx++) {
+		struct ath12k *ar = ab->pdevs[pdev_idx].ar;
+		struct list_head *used_list;
+
+		if (!ar || !ar->dp.dp_mon_pdev)
+			continue;
+
+		used_list = &ar->dp.dp_mon_pdev->mon_desc_used_list;
+		list_for_each_entry(desc, used_list, list) {
+			total++;
+			switch (desc->in_use) {
+			case DP_MON_DESC_STATUS_REAP:
+				status_reap++;
+				break;
+			case DP_MON_DESC_PACKET_REAP:
+				packet_reap++;
+				break;
+			case DP_MON_DESC_H_PROC_ERR:
+				h_proc_err++;
+				break;
+			default:
+				unknown++;
+				break;
+			}
+		}
+	}
+	spin_unlock_bh(&dp_mon->mon_desc_lock);
+
+	ath12k_err(ab,
+		   "[mon_diag] USED LIST (all %d pdev(s)): total=%d STATUS_REAP=%d PACKET_REAP=%d H_PROC_ERR=%d UNKNOWN=%d\n",
+		   ab->num_radios,
+		   total, status_reap, packet_reap, h_proc_err, unknown);
+}
+
+/**
+ * ath12k_dp_mon_rx_desc_starvation_debug() - Diagnose why mon_desc_free_list
+ * is empty when the HW ring needs replenishment.
+ *
+ * Called from ath12k_dp_mon_rx_process_low_thres() when
+ * ath12k_dp_mon_list_cut_nodes() returns 0, meaning the free_list has no
+ * descriptors to hand out despite the HW ring being >= half empty.
+ *
+ * Sequence:
+ *   1. Walk the pool array under mon_desc_lock to snapshot per-state counts.
+ *   2. Release the lock and emit the full diagnosis via
+ *      ath12k_dp_mon_diagnose_free_list_empty().
+ *   3. Dump mon_desc_used_list via ath12k_dp_mon_dump_used_list(), which
+ *      retakes the lock only for the list walk.
+ *
+ * NOTE: This function acquires dp_mon->mon_desc_lock internally.
+ *       Must NOT be called while mon_desc_lock is already held.
+ *
+ * @dp:       DP context
+ * @num_free: number of free slots in the HW ring (from srng query)
+ */
+void
+ath12k_dp_mon_rx_desc_starvation_debug(struct ath12k_dp *dp, int num_free)
+{
+	struct ath12k_dp_mon *dp_mon;
+	struct dp_rxdma_mon_ring *rx_ring;
+	struct ath12k_dp_mon_desc_counts counts;
+	bool free_list_empty;
+	struct ath12k_base *ab;
+
+	if (unlikely(!dp || !dp->dp_mon))
+		return;
+
+	dp_mon = dp->dp_mon;
+	rx_ring = &dp_mon->rxdma_mon_buf_ring;
+	ab = dp->ab;
+
+	memset(&counts, 0, sizeof(counts));
+	spin_lock_bh(&dp_mon->mon_desc_lock);
+	if (unlikely(!dp_mon->mon_desc_pool)) {
+		spin_unlock_bh(&dp_mon->mon_desc_lock);
+		ath12k_err(ab, "[mon_diag] mon_desc_pool is NULL, cannot get descriptor states\n");
+		return;
+	}
+
+	free_list_empty = ath12k_dp_mon_free_list_empty(&dp_mon->mon_desc_free_list);
+
+	ath12k_dp_mon_count_desc_states(dp_mon->mon_desc_pool,
+					DP_RXDMA_MONITOR_BUF_RING_SIZE(ab),
+					&counts);
+	spin_unlock_bh(&dp_mon->mon_desc_lock);
+
+	ath12k_dp_mon_diagnose_free_list_empty(dp, &counts,
+					       free_list_empty, num_free,
+					       rx_ring->bufs_max);
+
+	ath12k_dp_mon_dump_used_list(dp);
+}
+
 static inline u32
 ath12k_dp_mon_rx_ul_ofdma_ru_size_to_width(enum ath12k_eht_ru_size ru_size)
 {
@@ -3562,6 +3888,8 @@ void ath12k_dp_mon_rx_process_low_thres(struct ath12k_dp *dp)
 
 	if (req_entries)
 		ath12k_dp_mon_rx_buf_replenish(dp, rx_ring, &list, req_entries);
+	else
+		ath12k_dp_mon_rx_desc_starvation_debug(dp, num_free);
 }
 EXPORT_SYMBOL(ath12k_dp_mon_rx_process_low_thres);
 
