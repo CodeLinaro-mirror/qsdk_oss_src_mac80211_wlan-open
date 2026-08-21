@@ -578,6 +578,7 @@ struct hal_rx_user_status {
 	u16 ba_bitmap_sz;
 	u16 aid;
 	u8 peer_mac[ETH_ALEN];
+	s8 rssi;
 };
 
 struct hal_rx_eht_info {

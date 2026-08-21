@@ -41,6 +41,8 @@
 #include "dp_mon.h"
 #include "erp.h"
 #include "vendor_services.h"
+#include "ath12k_notif.h"
+#include "ppdu_mon.h"
 #ifdef CPTCFG_QCN_EXTN
 #include "qcn_extns/ini.h"
 #include "qcn_extns/extap_extn.h"
@@ -15085,6 +15087,186 @@ static int ath12k_mac_set_peer_ch_switch_data(struct ath12k_link_vif *arvif,
 	return 0;
 }
 
+static void ath12k_rssi_mon_act_cb(struct ath12k_event_queue *queue,
+				   struct ath12k_event *event)
+{
+	struct ath12k_rssi_mon_event *rssi_event =
+		container_of(event, struct ath12k_rssi_mon_event, event);
+	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(queue->wiphy);
+	struct ieee80211_sta *sta;
+	unsigned int link_id;
+
+	lockdep_assert_wiphy(queue->wiphy);
+
+	rcu_read_lock();
+	if (rssi_event->is_mlo)
+		sta = ieee80211_find_sta_by_link_addrs(hw, rssi_event->addr,
+						       NULL, &link_id);
+	else
+		sta = ieee80211_find_sta_by_ifaddr(hw, rssi_event->addr, NULL);
+
+	if (!sta)
+		goto out;
+
+	if (sta->aid != rssi_event->aid)
+		goto out;
+
+	ath12k_generic_dbg(ATH12K_DBG_PEER, ATH12K_DBG_L1,
+			   "rssi_mon: deauth sta %pM RSSI %d dBm below threshold %d dBm\n",
+			   sta->addr, rssi_event->last_rssi,
+			   rssi_event->rssi_threshold);
+
+	ieee80211_report_low_ack(sta, ATH12K_REPORT_RSSI_ALL);
+out:
+	rcu_read_unlock();
+	kfree(rssi_event);
+}
+
+static void ath12k_rssi_mon_atomic_update(struct ath12k_ppdu_mon *mon,
+					  const struct ath12k_ppdu_core *core)
+{
+	struct ath12k_rssi_mon *rssi_mon =
+			container_of(mon, struct ath12k_rssi_mon, mon);
+	struct ath12k_rssi_mon_event *rssi_event;
+	struct ath12k_arsta_rssi_mon *peer_mon;
+	struct ath12k_rssi_deauth_config *cfg;
+	struct ath12k_link_sta *arsta = NULL;
+	struct ath12k *ar = rssi_mon->ar;
+	struct ath12k_link_vif *arvif;
+	struct ath12k_vif *ahvif;
+	struct ath12k_sta *ahsta;
+	struct ieee80211_sta *sta;
+	unsigned int link_id;
+	s8 signal_dbm;
+
+	WARN_ON(!rcu_read_lock_held());
+
+	sta = ieee80211_find_sta_by_link_addrs(ar->ah->hw, core->addr,
+					       NULL, &link_id);
+	if (!sta)
+		return;
+
+	ahsta = (struct ath12k_sta *)sta->drv_priv;
+	if (!ahsta)
+		return;
+
+	ahvif = ahsta->ahvif;
+	if (!ahvif)
+		return;
+
+	arvif = rcu_dereference(ahvif->link[link_id]);
+	if (!arvif || !arvif->ar)
+		return;
+
+	arsta = rcu_dereference(ahsta->link[link_id]);
+	if (!arsta)
+		return;
+
+	cfg = &arvif->rssi_deauth_cfg;
+
+	peer_mon = &arsta->rssi_mon;
+	peer_mon->cfg = cfg;
+
+	if (likely(!cfg->enabled))
+		return;
+
+	signal_dbm = core->rssi;
+	ath12k_generic_dbg(ATH12K_DBG_PEER, ATH12K_DBG_L1,
+			   "arsta: (%pM vif type: %d low rssi count: %d), cfg (en: %d thres %d grace: %d) last rssi: %d\n",
+			   arsta->addr, ahvif->vif->type, peer_mon->low_rssi_count,
+			   cfg->enabled, cfg->rssi_threshold, cfg->grace_samples,
+			   signal_dbm);
+
+	peer_mon->last_rssi = signal_dbm;
+
+	if (signal_dbm >= cfg->rssi_threshold) {
+		peer_mon->low_rssi_count = 0;
+		peer_mon->first_low_jiffies = 0;
+		return;
+	}
+
+	if (peer_mon->low_rssi_count == 0)
+		peer_mon->first_low_jiffies = jiffies;
+
+	peer_mon->low_rssi_count++;
+
+	if (peer_mon->low_rssi_count == cfg->grace_samples) {
+		rssi_event = kzalloc(sizeof(*rssi_event), GFP_ATOMIC);
+		if (!rssi_event)
+			return;
+
+		ath12k_generic_dbg(ATH12K_DBG_PEER, ATH12K_DBG_L1,
+				   "Enqueue arsta for deauth: (%pM vif type: %d low rssi count: %d), cfg (en: %d thres %d grace: %d) last rssi: %d\n",
+				   arsta->addr, ahvif->vif->type,
+				   peer_mon->low_rssi_count,
+				   cfg->enabled, cfg->rssi_threshold,
+				   cfg->grace_samples, signal_dbm);
+
+		rssi_event->event.link_id = arsta->link_id;
+		rssi_event->aid = sta->aid;
+		ether_addr_copy(rssi_event->addr, arsta->addr);
+		rssi_event->last_rssi = signal_dbm;
+		rssi_event->rssi_threshold = cfg->rssi_threshold;
+		rssi_event->is_mlo = ahsta->is_mlo;
+		rssi_event->event.callback = ath12k_rssi_mon_act_cb;
+
+		ath12k_event_enqueue(&ahvif->event_queue, &rssi_event->event);
+	}
+}
+
+static const struct ath12k_ppdu_mon_ops ath12k_rssi_mon_ops = {
+	.name = "rssi_mon",
+	.atomic_update = ath12k_rssi_mon_atomic_update,
+};
+
+static int ath12k_rssi_mon_init(struct ath12k *ar)
+{
+	struct ath12k_rssi_mon *rssi_mon = &ar->rssi_mon;
+	int ret;
+
+	if (rssi_mon->initialized)
+		return 0;
+
+	rssi_mon->ar = ar;
+	rssi_mon->mon.ops = &ath12k_rssi_mon_ops;
+
+	ret = ath12k_register_ppdu_mon(&rssi_mon->mon,
+				       1 << ATH12K_EVENT_PPDU_RX_COMPLETE);
+	if (ret) {
+		ath12k_warn(ar->ab, "failed to register rssi_mon: %d\n", ret);
+		return ret;
+	}
+
+	rssi_mon->initialized = true;
+	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
+			 "rssi_mon initialized for pdev %d\n",
+			 ar->pdev->pdev_id);
+
+	return 0;
+}
+
+static void ath12k_rssi_mon_deinit(struct ath12k *ar)
+{
+	struct ath12k_rssi_mon *rssi_mon = &ar->rssi_mon;
+
+	if (!rssi_mon->initialized)
+		return;
+
+	ath12k_unregister_ppdu_mon(&rssi_mon->mon,
+				   1 << ATH12K_EVENT_PPDU_RX_COMPLETE);
+
+	rssi_mon->initialized = false;
+	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
+			 "rssi_mon deinitialized for pdev %d\n",
+			 ar->pdev->pdev_id);
+}
+
+static inline
+void ath12k_rssi_mon_peer_init(struct ath12k_link_sta *arsta, u32 peer_id)
+{
+	memset(&arsta->rssi_mon, 0, sizeof(arsta->rssi_mon));
+}
+
 static void ath12k_sta_rc_update_wk(struct wiphy *wiphy, struct wiphy_work *wk)
 {
 	struct ath12k *ar;
@@ -15819,9 +16001,6 @@ static int ath12k_mac_station_add(struct ath12k *ar,
 	arsta->ahsta->ar_bitmap |= BIT(ar->radio_idx);
 
 	arvif->num_peers++;
-	ath12k_dbg_level(ab, ATH12K_DBG_PEER, ATH12K_DBG_L0,
-			 "Added peer: %pM for VDEV: %d num_stations: %d num_peers %d\n",
-			 arsta->addr, arvif->vdev_id, ar->num_stations, arvif->num_peers);
 
 	if (ieee80211_vif_is_mesh(vif)) {
 		ret = ath12k_wmi_set_peer_param(ar, arsta->addr,
@@ -15855,6 +16034,12 @@ static int ath12k_mac_station_add(struct ath12k *ar,
 			goto free_peer;
 		}
 	}
+
+	ath12k_rssi_mon_peer_init(arsta, peer_param.peer_id);
+
+	ath12k_dbg_level(ab, ATH12K_DBG_PEER, ATH12K_DBG_L0,
+			 "Added peer: %pM for VDEV: %d num_stations: %d num_peers %d\n",
+			 arsta->addr, arvif->vdev_id, ar->num_stations, arvif->num_peers);
 
 	return 0;
 
@@ -21732,6 +21917,12 @@ int ath12k_mac_start(struct ath12k *ar)
 
 	ath12k_mac_set_powersave(ar);
 
+	ret = ath12k_rssi_mon_init(ar);
+	if (ret) {
+		ath12k_warn(ab, "failed to init rssi_mon: %d\n", ret);
+		ret = 0;
+	}
+
 	return 0;
 err:
 
@@ -22019,6 +22210,8 @@ void ath12k_mac_stop(struct ath12k *ar)
         ar->awgn_intf_handling_in_prog = false;
         spin_unlock_bh(&ar->data_lock);
 	ath12k_skb_rhash_tbl_destroy(ar);
+
+	ath12k_rssi_mon_deinit(ar);
 }
 
 void ath12k_mac_op_stop(struct ieee80211_hw *hw, bool suspend)
