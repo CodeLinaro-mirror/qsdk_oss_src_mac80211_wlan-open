@@ -38,6 +38,116 @@
 #include <linux/vmalloc.h>
 #include "ranging.h"
 
+/*
+ * Equal to ath12k_max_clients, which is 512
+ */
+#define ATH12K_MAX_RECURSIVE_PEERS 512
+
+/*
+ * Matches MAX_RECURSIVE_REPLIES from userspace tool
+ * 1588 = 1 + 3*(1 radio + 16 VAPs + 512 peers) events
+ */
+#define ATH12K_MAX_RECURSIVE_EVENTS 1588
+
+/**
+ * struct ath12k_recursive_peer_ctx - Context for the per-peer MLD-STA
+ *                                    peer-MAC collection callback.
+ * @is_mlo_vif: When true, skip peers with !dp_peer->is_mlo: those are
+ *                legacy STAs directly attached to one link of an MLO VIF,
+ *                already fully represented by their own LINK-STA event, so
+ *                an MLD-STA event for them here would be a redundant
+ *                duplicate.
+ * @macs:         Collected peer MAC addresses.
+ * @count:        Number of MAC addresses collected so far.
+ * @peer_max_reached: Set once the cap below is hit, so the overflow warning
+ *                below is logged a single time instead of once per
+ *                remaining peer -- the iterator has no way for this
+ *                callback to stop it early.
+ */
+struct ath12k_recursive_peer_ctx {
+	bool is_mlo_vif;
+	u8 macs[ATH12K_MAX_RECURSIVE_PEERS][ETH_ALEN];
+	u16 count;
+	bool peer_max_reached;
+};
+
+/**
+ * struct ath12k_recursive_mac_list - Plain MAC list used for the
+ *                                    link-scoped peer collector (no MLD
+ *                                    filtering).
+ * @macs:   Collected peer MAC addresses.
+ * @is_mlo: Records each peer's genuine dp_peer->is_mlo status so the
+ *          caller can keep a concrete link_id only for true MLO peers; a
+ *          legacy peer must always be queried with INVALID_LINK_ID, or
+ *          ath12k_dp_get_peer_stats() rejects it with "Error legacy peer
+ *          with valid link id".
+ * @count:  Number of MAC addresses collected so far.
+ * @capped: Set once the cap is hit, so the overflow warning is logged a
+ *          single time instead of once per remaining peer.
+ */
+struct ath12k_recursive_mac_list {
+	u8 macs[ATH12K_MAX_RECURSIVE_PEERS][ETH_ALEN];
+	bool is_mlo[ATH12K_MAX_RECURSIVE_PEERS];
+	int count;
+	bool capped;
+};
+
+/**
+ * struct ath12k_link_peer_collect_ctx - Bundles the output list with the
+ *                                       vdev_id this collection call is
+ *                                       scoped to, so
+ *                                       ath12k_collect_link_peer_cb() can
+ *                                       filter a device-wide iteration down
+ *                                       to a single VIF's link.
+ * @list:    Output MAC list being filled.
+ * @vdev_id: VIF vdev_id this collection call is scoped to.
+ */
+struct ath12k_link_peer_collect_ctx {
+	struct ath12k_recursive_mac_list *list;
+	u32 vdev_id;
+};
+
+/**
+ * struct ath12k_recursive_event_list - Flat, ordered buffer of NL events
+ *                                      to send.
+ * @events:         Dynamically growable array of commands, one per event.
+ * @count:          Number of commands currently stored in @events.
+ * @capacity:       Allocated capacity of @events.
+ * @max_recur_flag: Set once ATH12K_MAX_RECURSIVE_EVENTS is hit, so the
+ *                  truncation warning is logged once instead of on every
+ *                  further add.
+ *
+ * Built once by ath12k_build_recursive_event_list() via a single preorder
+ * walk of the object tree; its length *is* total_events, so there is no
+ * separate count pass to drift out of sync with what is actually emitted.
+ * Nothing is sent to userspace until the whole list is built -- an
+ * allocation failure anywhere aborts cleanly before the root event goes out.
+ */
+struct ath12k_recursive_event_list {
+	struct ath12k_telemetry_command *events;
+	u16 count;
+	u16 capacity;
+	bool max_recur_flag;
+};
+
+/**
+ * struct ath12k_radio_vif_snap - Per-arvif snapshot entry used by
+ *                                ath12k_build_radio_subtree() to decouple
+ *                                the locked ar->arvifs walk from the
+ *                                unlocked, allocation-heavy processing
+ *                                that follows.
+ * @ahvif:   Parent VIF of the snapshotted link, used to re-derive the
+ *           current link_vif via rcu_dereference(ahvif->link[link_id])
+ *           after the lock is dropped -- the arvif pointer itself is not
+ *           cached here, since a concurrent teardown could free it
+ *           between the snapshot and its later use.
+ * @link_id: Link ID of the snapshotted arvif on @ahvif.
+ */
+struct ath12k_radio_vif_snap {
+	struct ath12k_vif *ahvif;
+	u8 link_id;
+};
+
 /* Forward declarations for functions defined later in this file that are
  * called before their definition. In QCN builds these are declared via
  * qcn_extns/ath12k_cmn_extn.h; in noextns builds they are static.
@@ -2730,6 +2840,7 @@ ath12k_wlan_telemetry_req_policy[QCA_VENDOR_ATTR_WLAN_TELEMETRY_MAX + 1] = {
 	[QCA_VENDOR_ATTR_WLAN_TELEMETRY_REQUEST_ID] = {.type = NLA_U64},
 	[QCA_VENDOR_ATTR_WLAN_TELEMETRY_LINK_ID] = {.type = NLA_U8},
 	[QCA_VENDOR_ATTR_WLAN_TELEMETRY_SVC_ID] = {.type = NLA_U8},
+	[QCA_VENDOR_ATTR_WLAN_TELEMETRY_RECURSIVE] = {.type = NLA_FLAG},
 };
 
 static const struct nla_policy
@@ -2848,6 +2959,10 @@ static int ath12k_extract_user_inputs(struct nlattr **tb,
 			       ETH_ALEN);
 	}
 
+	if (tb[QCA_VENDOR_ATTR_WLAN_TELEMETRY_RECURSIVE])
+		cmd->recursive =
+			nla_get_flag(tb[QCA_VENDOR_ATTR_WLAN_TELEMETRY_RECURSIVE]);
+
 	return ret;
 }
 
@@ -2870,6 +2985,46 @@ static int ath12k_prepare_telemetry_common_vendor_attr(struct sk_buff *vendor_ev
 			      cmd->request_id, NL80211_ATTR_PAD)) {
 		ath12k_err(NULL, "nla put failure: Common attr req_id field");
 		return -EINVAL;
+	}
+
+	/* For PEER events, emit MAC so userspace knows which STA this belongs to */
+	if (cmd->obj == STATS_OBJ_PEER && !is_zero_ether_addr(cmd->mac)) {
+		if (nla_put(vendor_event, QCA_VENDOR_ATTR_WLAN_TELEMETRY_PEER_MAC_EVENT,
+			    ETH_ALEN, cmd->mac)) {
+			ath12k_err(NULL, "nla put failure: Peer MAC field");
+			return -EINVAL;
+		}
+	}
+
+	if (cmd->obj == STATS_OBJ_PEER && cmd->is_mlo) {
+		if (nla_put_flag(vendor_event,
+				 QCA_VENDOR_ATTR_WLAN_TELEMETRY_PEER_IS_MLO_EVENT)) {
+			ath12k_err(NULL, "nla put failure: Peer is_mlo field");
+			return -EINVAL;
+		}
+	}
+
+	/* For VIF events, emit the netdev name; for RADIO events, emit the
+	 * owning chip's hw name -- both let userspace label each event.
+	 */
+	if ((cmd->obj == STATS_OBJ_VIF || cmd->obj == STATS_OBJ_RADIO) &&
+	    cmd->intf_name[0]) {
+		if (nla_put_string(vendor_event,
+				   QCA_VENDOR_ATTR_WLAN_TELEMETRY_IFNAME_EVENT,
+				   cmd->intf_name)) {
+			ath12k_err(NULL, "nla put failure: Ifname field");
+			return -EINVAL;
+		}
+	}
+
+	/* Emit event count in the root event only (non-zero when set by caller) */
+	if (cmd->total_events) {
+		if (nla_put_u16(vendor_event,
+				QCA_VENDOR_ATTR_WLAN_TELEMETRY_TOTAL_EVENTS,
+				cmd->total_events)) {
+			ath12k_err(NULL, "nla put failure: total_events field");
+			return -EINVAL;
+		}
 	}
 
 	return 0;
@@ -3313,8 +3468,12 @@ static int ath12k_get_common_nl_event_attr_size(void)
 	int common_size;
 
 	common_size = nla_total_size(sizeof(u32)) +
-		      nla_total_size(sizeof(u8)) + /* Link Id */
-		      nla_total_size(sizeof(u64)); /* Request Id */
+		      nla_total_size(sizeof(u8))  +	/* Link Id */
+		      nla_total_size(sizeof(u64)) +	/* Request Id */
+		      nla_total_size(ETH_ALEN)    +	/* Peer MAC (PEER events) */
+		      nla_total_size(IFNAMSIZ)    +	/* Ifname (VIF/Radio events) */
+		      nla_total_size(sizeof(u16)) +	/* Total events (root event) */
+		      nla_total_size(0);		/* Peer is_mlo flag */
 
 	return common_size;
 }
@@ -9496,6 +9655,519 @@ out:
 	return ret;
 }
 
+/*
+ * ath12k_recursive_peer_cb() - Per-peer callback for recursive stats.
+ *
+ * Called once per STA dp_peer by ath12k_dp_peer_iterate_by_vif().
+ * Collects peer MAC addresses into the caller-supplied array.
+ * ath12k_dp_peer_iterate_by_vif() holds peer_list_lock (spin_lock_bh)
+ * during the callback -- only lightweight memcpy work is safe here.
+ * The actual vendor-event emission happens after the iterator returns
+ * and the lock is released (two-phase approach).
+ */
+static void ath12k_recursive_peer_cb(struct ath12k_dp_peer *dp_peer,
+				     void *data)
+{
+	struct ath12k_recursive_peer_ctx *ctx = data;
+
+	/* Skip the AP self-peer and the local STA's BSS/AP peer */
+	if (dp_peer->is_vdev_peer || dp_peer->is_sta_bss_peer)
+		return;
+
+	/* Skip legacy STAs on an MLO VIF: already covered by their own
+	 * LINK-STA event, so they don't get a redundant MLD-STA event.
+	 */
+	if (ctx->is_mlo_vif && !dp_peer->is_mlo)
+		return;
+
+	if (ctx->count >= ATH12K_MAX_RECURSIVE_PEERS) {
+		if (!ctx->peer_max_reached) {
+			ath12k_err(NULL, "recursive stats: MLD-STA peer count exceeds %d, truncating\n",
+				   ATH12K_MAX_RECURSIVE_PEERS);
+			ctx->peer_max_reached = true;
+		}
+		return;
+	}
+
+	/* Only copy the MAC under the spinlock — no allocations, no events */
+	ether_addr_copy(ctx->macs[ctx->count++], dp_peer->addr);
+}
+
+static void ath12k_collect_link_peer_cb(struct ath12k_pdev_dp *dp_pdev,
+					struct ath12k_dp_link_peer *link_peer,
+					void *data)
+{
+	struct ath12k_link_peer_collect_ctx *ctx = data;
+	struct ath12k_recursive_mac_list *list = ctx->list;
+
+	if (link_peer->vdev_id != ctx->vdev_id)
+		return;
+
+	if (link_peer->dp_peer && (link_peer->dp_peer->is_vdev_peer ||
+				   link_peer->dp_peer->is_sta_bss_peer))
+		return;
+
+	if (list->count >= ATH12K_MAX_RECURSIVE_PEERS) {
+		if (!list->capped) {
+			ath12k_err(NULL, "recursive stats: link peer count exceeds %d, truncating\n",
+				   ATH12K_MAX_RECURSIVE_PEERS);
+			list->capped = true;
+		}
+		return;
+	}
+
+	list->is_mlo[list->count] = link_peer->dp_peer && link_peer->dp_peer->is_mlo;
+	ether_addr_copy(list->macs[list->count++], link_peer->addr);
+}
+
+/**
+ * ath12k_collect_link_peer_macs() - Collect the MAC of every peer on a link.
+ * @arvif: Link-scoped VIF whose peers are being collected, MLO or legacy.
+ * @list: Output MAC list to append the collected peer MACs into.
+ *
+ * Link-scoped counterpart of ath12k_recursive_peer_cb(). Caller must hold
+ * rcu_read_lock(); the iterator nests its own rcu_read_lock() peer_hash_lock
+ * inside that, which is safe (no deadlock), though lockdep may log a
+ * harmless circular-dependency warning since ath12k_dp_peer_link_assign()
+ * takes these two locks in the opposite order elsewhere. Callback does
+ * memcpy only -- two-phase, same as ath12k_recursive_peer_cb().
+ */
+static void ath12k_collect_link_peer_macs(struct ath12k_link_vif *arvif,
+					  struct ath12k_recursive_mac_list *list)
+{
+	struct ath12k_link_peer_collect_ctx ctx = {
+		.list = list,
+		.vdev_id = arvif->vdev_id,
+	};
+
+	ath12k_dp_link_peer_iterate_by_dp_pdev(&arvif->ar->dp,
+					       ath12k_collect_link_peer_cb, &ctx);
+}
+
+/*
+ * ath12k_recursive_list_add() - append a copy of @cmd to @list, growing the
+ * backing buffer (kvmalloc + memcpy + kvfree, doubling) as needed.
+ * Returns -ENOMEM on allocation failure, or 0 (with further events
+ * silently truncated past a one-time warning) once
+ * ATH12K_MAX_RECURSIVE_EVENTS is hit.
+ */
+static int ath12k_recursive_list_add(struct ath12k_recursive_event_list *list,
+				     const struct ath12k_telemetry_command *cmd)
+{
+	struct ath12k_telemetry_command *new_events;
+	u32 new_cap;
+
+	if (list->count >= ATH12K_MAX_RECURSIVE_EVENTS) {
+		if (!list->max_recur_flag) {
+			ath12k_err(NULL, "recursive stats: event list capped at %d, truncating\n",
+				   ATH12K_MAX_RECURSIVE_EVENTS);
+			list->max_recur_flag = true;
+		}
+		return 0;
+	}
+
+	if (list->count == list->capacity) {
+		new_cap = list->capacity ? list->capacity * 2 : 16;
+		new_cap = min_t(u32, new_cap, ATH12K_MAX_RECURSIVE_EVENTS);
+		new_events = kvmalloc_array(new_cap, sizeof(*new_events), GFP_KERNEL);
+		if (!new_events)
+			return -ENOMEM;
+
+		if (list->events) {
+			memcpy(new_events, list->events,
+			       list->count * sizeof(*new_events));
+			kvfree(list->events);
+		}
+		list->events = new_events;
+		list->capacity = new_cap;
+	}
+
+	list->events[list->count++] = *cmd;
+	return 0;
+}
+
+/*
+ * ath12k_build_vif_subtree() - Appends this VIF's own event to @list, plus
+ * every child PEER event below it — exactly what ath12k_stats_vif_setup()
+ * used to emit directly.
+ *
+ * The MLD-wide aggregate (@tmpl->link_id == INVALID_LINK_ID on an MLO vif)
+ * is synthesized here, and its per-link fan-out below is intentionally
+ * unconditional. That is safe because every caller other than the
+ * STATS_OBJ_VIF root case in ath12k_build_recursive_event_list() (i.e.
+ * ath12k_build_radio_subtree(), when walking down from a RADIO or DEVICE
+ * root) never invokes this with link_id == INVALID_LINK_ID on an MLO vif —
+ * it always passes that vif's own concrete link_id instead, so the
+ * aggregate is only ever produced when the MLD VIF itself is the explicit
+ * request target.
+ */
+static int ath12k_build_vif_subtree(struct ath12k_vif *ahvif,
+				    const struct ath12k_telemetry_command *tmpl,
+				    struct ath12k_recursive_event_list *list)
+{
+	struct ath12k_telemetry_command vif_cmd;
+	struct ath12k_telemetry_command peer_cmd;
+	struct ath12k_telemetry_command link_cmd;
+	struct ath12k_recursive_peer_ctx *ctx;
+	struct ath12k_recursive_mac_list *mlist;
+	struct ath12k_link_vif *arvif;
+	struct ath12k_dp_hw *dp_hw;
+	unsigned long links_map;
+	bool is_mlo;
+	u8 link_id;
+	int i, ret;
+
+	memcpy(&vif_cmd, tmpl, sizeof(vif_cmd));
+	vif_cmd.obj = STATS_OBJ_VIF;
+	vif_cmd.recursive = true;
+	vif_cmd.total_events = 0;
+
+	/*
+	 * A legacy (non-MLO) vif has no MLD-wide aggregate to speak of --
+	 * always resolve it down to its one concrete deflink so the
+	 * link-scoped branch below runs, instead of synthesizing a
+	 * meaningless MLD-VIF root whenever this is reached with
+	 * link_id == INVALID_LINK_ID (the default for a direct -v query
+	 * with no -L given).
+	 */
+	if (!ieee80211_vif_is_mld(ahvif->vif))
+		vif_cmd.link_id = ahvif->deflink.link_id;
+
+	ret = ath12k_recursive_list_add(list, &vif_cmd);
+	if (ret)
+		return ret;
+
+	if (vif_cmd.link_id == INVALID_LINK_ID) {
+		dp_hw = &ahvif->ah->dp_hw;
+		is_mlo = ieee80211_vif_is_mld(ahvif->vif);
+
+		ctx = kmalloc(sizeof(*ctx), GFP_KERNEL);
+		if (!ctx)
+			return -ENOMEM;
+
+		ctx->is_mlo_vif = is_mlo;
+		ctx->count = 0;
+
+		/* Collect peer MACs under peer_list_lock. When this
+		 * vif is MLO, legacy (non-MLO) STAs are filtered out here —
+		 * they're covered by their own LINK-STA event instead.
+		 */
+		ath12k_dp_peer_iterate_by_vif(dp_hw, ahvif->vif,
+					      ath12k_recursive_peer_cb, ctx);
+
+		/* Phase 2: append one MLD-STA PEER command per collected MAC */
+		for (i = 0; i < ctx->count; i++) {
+			memcpy(&peer_cmd, &vif_cmd, sizeof(peer_cmd));
+			peer_cmd.obj          = STATS_OBJ_PEER;
+			peer_cmd.link_id      = INVALID_LINK_ID;
+			peer_cmd.recursive    = false;
+			peer_cmd.is_mlo	      = is_mlo;
+			ether_addr_copy(peer_cmd.mac, ctx->macs[i]);
+
+			ret = ath12k_recursive_list_add(list, &peer_cmd);
+			if (ret) {
+				kfree(ctx);
+				return ret;
+			}
+		}
+		kfree(ctx);
+
+		/*
+		 * MLD-scoped VIF root reached only when this VIF is the
+		 * explicit request target (see ath12k_build_recursive_event_list()'s
+		 * STATS_OBJ_VIF case): fan out into LINK-VIF/LINK-STA events
+		 * for every active link. ath12k_build_radio_subtree() never
+		 * reaches this branch for an MLO vif — it always supplies a
+		 * concrete link_id instead, so the aggregate is never
+		 * synthesized while walking down from a RADIO or DEVICE root.
+		 */
+		if (is_mlo) {
+			links_map = ahvif->links_map;
+
+			for_each_set_bit(link_id, &links_map, ATH12K_NUM_MAX_LINKS) {
+				memcpy(&link_cmd, tmpl, sizeof(link_cmd));
+				link_cmd.link_id = link_id;
+
+				ret = ath12k_build_vif_subtree(ahvif, &link_cmd, list);
+				if (ret)
+					return ret;
+			}
+		}
+	} else {
+		/* Link-scoped VIF event: append LINK-STA commands for every
+		 * peer physically associated on this specific link.
+		 */
+		mlist = kzalloc(sizeof(*mlist), GFP_KERNEL);
+		if (!mlist)
+			return -ENOMEM;
+
+		rcu_read_lock();
+		arvif = rcu_dereference(ahvif->link[vif_cmd.link_id]);
+		if (arvif && arvif->is_created)
+			ath12k_collect_link_peer_macs(arvif, mlist);
+		rcu_read_unlock();
+
+		for (i = 0; i < mlist->count; i++) {
+			memcpy(&peer_cmd, &vif_cmd, sizeof(peer_cmd));
+			peer_cmd.obj       = STATS_OBJ_PEER;
+			peer_cmd.recursive = false;
+			/*
+			 * mlist collects every peer physically on this link,
+			 * MLO and legacy alike. A legacy peer must keep
+			 * INVALID_LINK_ID here too -- ath12k_dp_get_peer_stats()
+			 * rejects any !dp_peer->is_mlo peer queried with a
+			 * valid (non-invalid) link_id.
+			 */
+			peer_cmd.link_id   = mlist->is_mlo[i] ? vif_cmd.link_id :
+							       INVALID_LINK_ID;
+			peer_cmd.is_mlo    = mlist->is_mlo[i];
+			ether_addr_copy(peer_cmd.mac, mlist->macs[i]);
+
+			ret = ath12k_recursive_list_add(list, &peer_cmd);
+			if (ret) {
+				kfree(mlist);
+				return ret;
+			}
+		}
+		kfree(mlist);
+	}
+
+	return 0;
+}
+
+/*
+ * ath12k_build_radio_subtree() - Appends every VIF/PEER event under this
+ * radio to @list. A snapshot of ar->arvifs is taken under
+ * spin_lock_bh(&ar->data_lock) (matching the locking convention already
+ * used for this same list elsewhere in this file, e.g.
+ * ath12k_dp_get_radio_cp_stats()), then processed after the lock is
+ * dropped — no allocation happens while the lock is held.
+ *
+ * This recursive-stats walk runs synchronously inside the
+ * wiphy_work_queue() callback that services stats requests, which holds
+ * the wiphy mutex for its duration; that is what actually serializes this
+ * walk against vif add/remove, same as the rest of mac.c relies on.
+ * lockdep_assert_wiphy() makes that existing, otherwise-implicit
+ * dependency explicit and lockdep-checked.
+ *
+ * Only ever surfaces each arvif's own LINK-VIF/LINK-STA view — an MLO
+ * vif's MLD-wide aggregate is never synthesized here, regardless of
+ * whether this radio is walked standalone (RADIO root) or as part of a
+ * DEVICE-rooted walk. The aggregate is built solely when the MLD VIF
+ * itself is the explicit request target (see the STATS_OBJ_VIF case in
+ * ath12k_build_recursive_event_list()).
+ */
+static int ath12k_build_radio_subtree(struct ath12k *ar,
+				      const struct ath12k_telemetry_command *tmpl,
+				      struct ath12k_recursive_event_list *list)
+{
+	struct ath12k_radio_vif_snap *snap;
+	struct ath12k_link_vif *arvif;
+	struct ath12k_link_vif *cur_arvif;
+	struct ath12k_vif *ahvif;
+	struct ath12k_telemetry_command vif_cmd;
+	struct ath12k_base *ab = ar->ab;
+	u8 link_id;
+	int n = 0, i, ret;
+
+	/* ATH12K_MBSSID_MAX_INTERFACES can be a runtime value (per memory
+	 * profile), so this can't be a fixed-size stack/VLA array.
+	 */
+	snap = kmalloc_array(ATH12K_MBSSID_MAX_INTERFACES, sizeof(*snap), GFP_KERNEL);
+	if (!snap)
+		return -ENOMEM;
+
+	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
+
+	spin_lock_bh(&ar->data_lock);
+	list_for_each_entry(arvif, &ar->arvifs, list) {
+		ahvif = arvif->ahvif;
+
+		if (!arvif->is_started || !ahvif || !ahvif->vif)
+			continue;
+
+		if (n >= ATH12K_MBSSID_MAX_INTERFACES) {
+			ath12k_warn(ar->ab,
+				    "recursive stats: radio %d vif count exceeds %d, truncating\n",
+				    ar->pdev_idx, ATH12K_MBSSID_MAX_INTERFACES);
+			break;
+		}
+		snap[n].ahvif = ahvif;
+		snap[n].link_id = arvif->link_id;
+		n++;
+	}
+	spin_unlock_bh(&ar->data_lock);
+
+	for (i = 0; i < n; i++) {
+		ahvif = snap[i].ahvif;
+		link_id = snap[i].link_id;
+
+		/* Re-validate under RCU: a concurrent crash-restart teardown
+		 * may have unlinked this link_vif since the snapshot above.
+		 */
+		rcu_read_lock();
+		cur_arvif = rcu_dereference(ahvif->link[link_id]);
+		if (!cur_arvif || cur_arvif->ar != ar) {
+			rcu_read_unlock();
+			continue;
+		}
+		rcu_read_unlock();
+
+		memcpy(&vif_cmd, tmpl, sizeof(vif_cmd));
+		vif_cmd.wdev = ieee80211_vif_to_wdev(ahvif->vif);
+
+		if (!vif_cmd.wdev) {
+			ath12k_err(ar->ab, "recursive: no wdev for vif %pM, skipping\n",
+				   ahvif->vif->addr);
+			continue;
+		}
+
+		if (vif_cmd.wdev->netdev)
+			strscpy(vif_cmd.intf_name, vif_cmd.wdev->netdev->name,
+				sizeof(vif_cmd.intf_name));
+
+		/*
+		 * Never synthesize the MLD-wide aggregate here: every vif --
+		 * MLO or legacy -- surfaces only its own concrete link on this
+		 * radio (ath12k_build_vif_subtree() resolves a legacy vif's
+		 * link_id to its deflink on its own regardless). The aggregate
+		 * is left to the explicit MLD-VIF request path.
+		 */
+		vif_cmd.link_id = link_id;
+
+		ret = ath12k_build_vif_subtree(ahvif, &vif_cmd, list);
+		if (ret) {
+			kfree(snap);
+			return ret;
+		}
+	}
+
+	kfree(snap);
+	return 0;
+}
+
+/*
+ * ath12k_build_recursive_event_list() - single-pass preorder builder: the
+ * one place that decides what a recursive request emits. Dispatches on
+ * cmd->obj and appends the DEVICE/RADIO/VIF/PEER root command plus every
+ * descendant command, in the exact order they must be sent (parent before
+ * children). @list->count is total_events once this returns 0 — no
+ * separate counting pass exists to drift out of sync with this walk.
+ *
+ * Validation here is intentionally light (mirrors the old counting
+ * helpers): an invalid link_id/wdev just means fewer/no children get
+ * appended below the root. The root command is still appended and later
+ * handed to the matching ath12k_stats_*_setup(), which performs the real,
+ * strict validation and reports the actual error — nothing is sent to
+ * userspace until that call runs.
+ */
+static int ath12k_build_recursive_event_list(struct ath12k_telemetry_command *cmd,
+					     struct ath12k_recursive_event_list *list)
+{
+	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(cmd->wiphy);
+	struct ath12k_hw *ah = hw->priv;
+	struct ath12k_telemetry_command root_cmd;
+	struct ath12k_telemetry_command radio_tmpl;
+	struct ath12k_vif *ahvif;
+	struct ath12k *ar;
+	struct ath12k *ar_child;
+	int i, ret;
+
+	memcpy(&root_cmd, cmd, sizeof(root_cmd));
+	root_cmd.recursive = true;
+	root_cmd.total_events = 0;
+
+	switch (cmd->obj) {
+	case STATS_OBJ_PEER:
+		root_cmd.recursive = false;
+		return ath12k_recursive_list_add(list, &root_cmd);
+
+	case STATS_OBJ_VIF:
+		if (!cmd->wdev)
+			return ath12k_recursive_list_add(list, &root_cmd);
+
+		ahvif = ath12k_get_ahvif_from_wdev(cmd->wdev);
+
+		if (cmd->wdev->netdev) {
+			strscpy(root_cmd.intf_name, cmd->wdev->netdev->name,
+				sizeof(root_cmd.intf_name));
+		}
+
+		/*
+		 * The links_map validity check only applies to a genuinely MLO
+		 * vif. A legacy vif has no links_map entries at all, so any -L
+		 * the user passed is moot here -- it only ever has its one
+		 * concrete deflink, which ath12k_build_vif_subtree() resolves
+		 * to on its own.
+		 */
+		if (!ahvif || !ahvif->ah ||
+		    (ieee80211_vif_is_mld(ahvif->vif) &&
+		     cmd->link_id != INVALID_LINK_ID &&
+		     (cmd->link_id >= ATH12K_NUM_MAX_LINKS ||
+		      !(ahvif->links_map & BIT(cmd->link_id)))))
+			return ath12k_recursive_list_add(list, &root_cmd);
+
+		return ath12k_build_vif_subtree(ahvif, &root_cmd, list);
+
+	case STATS_OBJ_RADIO:
+		ar = NULL;
+
+		if (cmd->link_id < ah->num_radio) {
+			ar = &ah->radio[cmd->link_id];
+			if (!ar->ab ||
+			    test_bit(ATH12K_FLAG_CRASH_FLUSH, &ar->ab->dev_flags))
+				ar = NULL;
+			else if (ar->ab->hw_params->name)
+				strscpy(root_cmd.intf_name, ar->ab->hw_params->name,
+					sizeof(root_cmd.intf_name));
+		}
+
+		ret = ath12k_recursive_list_add(list, &root_cmd);
+		if (ret)
+			return ret;
+
+		if (!ar)
+			return 0;
+
+		return ath12k_build_radio_subtree(ar, &root_cmd, list);
+
+	case STATS_OBJ_DEVICE:
+		ret = ath12k_recursive_list_add(list, &root_cmd);
+		if (ret)
+			return ret;
+
+		for (i = 0; i < ah->num_radio; i++) {
+			ar_child = &ah->radio[i];
+
+			if (!ar_child->ab ||
+			    test_bit(ATH12K_FLAG_CRASH_FLUSH, &ar_child->ab->dev_flags))
+				continue;
+
+			memcpy(&radio_tmpl, &root_cmd, sizeof(radio_tmpl));
+			radio_tmpl.obj     = STATS_OBJ_RADIO;
+			radio_tmpl.wdev    = NULL;
+			radio_tmpl.link_id = (u8)i;
+			if (ar_child->ab->hw_params->name)
+				strscpy(radio_tmpl.intf_name,
+					ar_child->ab->hw_params->name,
+					sizeof(radio_tmpl.intf_name));
+
+			ret = ath12k_recursive_list_add(list, &radio_tmpl);
+			if (ret)
+				return ret;
+
+			ret = ath12k_build_radio_subtree(ar_child, &radio_tmpl, list);
+			if (ret)
+				return ret;
+		}
+		return 0;
+
+	default:
+		ath12k_err(NULL, "Invalid obj type\n");
+		return -EINVAL;
+	}
+}
+
 static int ath12k_stats_vif_setup(struct ath12k_telemetry_command *cmd)
 {
 	struct ath12k_vif *ahvif = NULL;
@@ -9517,6 +10189,16 @@ static int ath12k_stats_vif_setup(struct ath12k_telemetry_command *cmd)
 		return -EINVAL;
 	}
 
+	/*
+	 * A legacy (non-MLO) vif has no MLD-wide aggregate, so link_id is
+	 * always forced down to its one concrete deflink here -- regardless
+	 * of what the caller requested. ath12k_build_vif_subtree() does the
+	 * same for the -R path; this re-asserts it for the non-recursive -v
+	 * path, through which recursive VIF events also funnel.
+	 */
+	if (!ieee80211_vif_is_mld(ahvif->vif))
+		cmd->link_id = ahvif->deflink.link_id;
+
 	ar = ahvif->deflink.ar;
 
 	if (ahvif->deflink.ar && ahvif->deflink.ar->ab &&
@@ -9526,7 +10208,13 @@ static int ath12k_stats_vif_setup(struct ath12k_telemetry_command *cmd)
 		return -EINVAL;
 	}
 
-	if (cmd->link_id != INVALID_LINK_ID &&
+	/*
+	 * The links_map validity check only applies to a genuinely MLO vif --
+	 * a legacy vif's links_map is always empty, so cmd->link_id was just
+	 * normalized above to its concrete deflink id instead.
+	 */
+	if (ieee80211_vif_is_mld(ahvif->vif) &&
+	    cmd->link_id != INVALID_LINK_ID &&
 	    (cmd->link_id >= ATH12K_NUM_MAX_LINKS ||
 	     !(ahvif->links_map & BIT(cmd->link_id)))) {
 		ath12k_err(NULL, "Invalid link_id");
@@ -10857,9 +11545,77 @@ out:
 	return ret;
 }
 
+/**
+ * ath12k_stats_recursive_setup() - Build the full flat event list for a
+ * recursive request, then emit it in order.
+ * @cmd: Telemetry command describing the recursive request's root object.
+ *
+ * Nothing is sent to userspace until ath12k_build_recursive_event_list()
+ * returns successfully, so an allocation failure anywhere in the walk
+ * aborts cleanly before the root event goes out -- unlike the old design,
+ * where the root event (with its upfront total_events count) was already
+ * sent before the emission walk that could fail partway through.
+ *
+ * Error contract: total_events is promised before any event is sent. A
+ * later per-event failure drops that event silently and the loop
+ * continues, so a receiver can get fewer messages than promised -- it
+ * must bound its wait rather than block for an exact count.
+ *
+ * Return: 0 on success, or the first non-zero error returned by a
+ * per-event ath12k_stats_*_setup() call encountered during emission.
+ */
+static int ath12k_stats_recursive_setup(struct ath12k_telemetry_command *cmd)
+{
+	struct ath12k_recursive_event_list list = { 0 };
+	struct ath12k_telemetry_command *ev;
+	int i, ret, first_err_ret = 0;
+
+	ret = ath12k_build_recursive_event_list(cmd, &list);
+	if (ret) {
+		kvfree(list.events);
+		return ret;
+	}
+
+	for (i = 0; i < list.count; i++) {
+		ev = &list.events[i];
+
+		ev->total_events = (i == 0) ? list.count : 0;
+
+		switch (ev->obj) {
+		case STATS_OBJ_DEVICE:
+			ret = ath12k_stats_device_setup(ev);
+			break;
+		case STATS_OBJ_RADIO:
+			ret = ath12k_stats_radio_setup(ev);
+			break;
+		case STATS_OBJ_VIF:
+			ret = ath12k_stats_vif_setup(ev);
+			break;
+		case STATS_OBJ_PEER:
+			ret = ath12k_stats_peer_setup(ev);
+			break;
+		default:
+			ret = -EINVAL;
+		}
+
+		if (ret)
+			ath12k_err(NULL,
+				   "recursive: event %d/%d (obj=%d) failed ret=%d\n",
+				   i, list.count, ev->obj, ret);
+		if (ret && !first_err_ret)
+			first_err_ret = ret;
+	}
+
+	kvfree(list.events);
+	return first_err_ret;
+}
+
 int ath12k_wifi_stats_reply_setup(struct ath12k_telemetry_command *cmd)
 {
 	int ret;
+
+	if (cmd->recursive)
+		return ath12k_stats_recursive_setup(cmd);
 
 	switch (cmd->obj) {
 	case STATS_OBJ_PEER:
