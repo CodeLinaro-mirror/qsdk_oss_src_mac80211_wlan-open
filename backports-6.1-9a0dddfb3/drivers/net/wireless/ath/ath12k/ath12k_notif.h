@@ -21,6 +21,7 @@
  * @ATH12K_EVENT_TX_PPDU_STATS: Parsed TX PPDU statistics
  * @ATH12K_EVENT_RX_PPDU_STATS: Parsed RX PPDU statistics
  * @ATH12K_EVENT_SOJOURN_STATS: Sojourn statistics
+ * @ATH12K_EVENT_VIF_STATE: VIF start/stop/restart state change
  */
 enum ath12k_event_type {
 	ATH12K_EVENT_PPDU_RX_COMPLETE = 1,
@@ -29,6 +30,7 @@ enum ath12k_event_type {
 	ATH12K_EVENT_TX_PPDU_STATS,
 	ATH12K_EVENT_RX_PPDU_STATS,
 	ATH12K_EVENT_SOJOURN_STATS,
+	ATH12K_EVENT_VIF_STATE,
 };
 
 struct htt_ppdu_stats_info;
@@ -136,6 +138,40 @@ struct ath12k_fse_update_event {
 	u8  op;
 };
 
+/**
+ * enum ath12k_vif_op - VIF state operation codes
+ * @ATH12K_VIF_OP_START:   VIF/vdev started
+ * @ATH12K_VIF_OP_STOP:    VIF/vdev stopped
+ * @ATH12K_VIF_OP_RESTART: VIF/vdev restarted
+ */
+enum ath12k_vif_op {
+	ATH12K_VIF_OP_START   = 0,
+	ATH12K_VIF_OP_STOP    = 1,
+	ATH12K_VIF_OP_RESTART = 2,
+};
+
+/**
+ * struct ath12k_vif_state_event - Payload for ATH12K_EVENT_VIF_STATE
+ * @vif:     Pointer to ieee80211_vif for the VIF (valid during callback only)
+ * @bssid:   BSSID of the VIF
+ * @vdev_id: Firmware vdev ID
+ * @freq:    Operating channel centre frequency in MHz
+ * @band:    nl80211_band of the operating channel; NUM_NL80211_BANDS if
+ *           channel is not available (e.g. on stop or before chanctx assign)
+ * @op:      Operation; see enum ath12k_vif_op
+ *
+ * Stack-allocated by the driver; valid only during the callback.
+ * Listeners must not hold a reference beyond the callback context.
+ */
+struct ath12k_vif_state_event {
+	struct ieee80211_vif *vif;
+	u8  bssid[ETH_ALEN];
+	u32 vdev_id;
+	u32 freq;
+	enum nl80211_band band;
+	enum ath12k_vif_op op;
+};
+
 extern struct atomic_notifier_head ath12k_ppdu_notifier_chain;
 
 void ath12k_ppdu_notify_ctx_init(struct ath12k_ppdu_notify_ctx *ctx);
@@ -149,5 +185,10 @@ int  ath12k_ppdu_stats_notifier_call_chain(unsigned long val, void *v);
 
 /* FSE_UPDATE notifier APIs */
 int ath12k_fse_update_notif_call_chain(void *v);
+
+/* VIF state notifier APIs */
+extern struct atomic_notifier_head ath12k_vif_state_notifier_chain;
+void ath12k_mac_dispatch_vif_state_event(struct ath12k_link_vif *arvif,
+					 enum ath12k_vif_op op);
 
 #endif /* _ATH12K_NOTIF_H_ */
