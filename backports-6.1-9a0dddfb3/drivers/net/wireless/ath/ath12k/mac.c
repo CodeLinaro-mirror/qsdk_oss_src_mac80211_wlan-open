@@ -25660,7 +25660,8 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 			    ar->radio_idx,
 			    arg.vdev_id, restart ? "restart" : "start", ret);
 #ifdef CPTCFG_QCN_EXTN
-		if (chandef && ar->last_wmi_vdev_start_status ==
+		if (chandef && !ath12k_mac_is_bridge_vdev(arvif) &&
+		    ar->last_wmi_vdev_start_status ==
 		    WMI_VDEV_START_RESPONSE_DFS_VIOLATION)
 			ath12k_mac_dfs_violation_recovery_extn(arvif, ctx);
 		else
@@ -26605,6 +26606,7 @@ ath12k_mac_update_vif_chan_mvr(struct ath12k *ar,
 	}
 
 	reinit_completion(&ar->mvr_complete);
+	ar->last_wmi_mvr_status = WMI_VDEV_START_RESPONSE_STATUS_SUCCESS;
 
 	ret = ath12k_mac_multi_vdev_restart(ar, chandef, vdev_ids, n_vdevs,
 					    vifs[0].new_ctx->radar_enabled,
@@ -26619,7 +26621,11 @@ ath12k_mac_update_vif_chan_mvr(struct ath12k *ar,
 	if (!ath12k_scan_radio_supported(ar->pdev)) {
 		time_left = wait_for_completion_timeout(&ar->mvr_complete,
 							WMI_MVR_CMD_TIMEOUT_HZ);
-		if (!time_left) {
+		if (!time_left ||
+		    (ar->last_wmi_mvr_status !=
+		     WMI_VDEV_START_RESPONSE_STATUS_SUCCESS &&
+		     ar->last_wmi_mvr_status !=
+		     WMI_VDEV_START_RESPONSE_DFS_VIOLATION)) {
 			spin_lock_bh(&ar->data_lock);
 			ar->chanctx_switch_stats.mvr_timeout_count++;
 			spin_unlock_bh(&ar->data_lock);
@@ -26633,6 +26639,33 @@ ath12k_mac_update_vif_chan_mvr(struct ath12k *ar,
 							  n_vifs);
 		}
 	}
+
+#ifdef CPTCFG_QCN_EXTN
+	if (ar->last_wmi_mvr_status == WMI_VDEV_START_RESPONSE_DFS_VIOLATION) {
+		struct ath12k_link_vif *recovery_arvif = NULL;
+
+		for (i = 0; i < n_vdevs; i++) {
+			arvif = ath12k_mac_get_arvif_by_vdev_id(ab, vdev_ids[i]);
+			if (!arvif || ath12k_mac_is_bridge_vdev(arvif))
+				continue;
+
+			if (!recovery_arvif) {
+				recovery_arvif = arvif;
+				break;
+			}
+		}
+
+		if (recovery_arvif) {
+			ath12k_warn(ab,
+				    "[radio_idx : %u] mac mvr dfs violation on freq %u, triggering recovery\n",
+				    ar->radio_idx, chandef->chan->center_freq);
+			ath12k_mac_dfs_violation_recovery_extn(recovery_arvif,
+							       vifs[0].new_ctx);
+		}
+
+		goto out;
+	}
+#endif
 
 	unsigned long bitmap[] = { BITMAP_FROM_U64(tx_vif_bitmap) };
 
