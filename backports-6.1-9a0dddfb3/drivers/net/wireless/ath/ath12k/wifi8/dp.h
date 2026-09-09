@@ -13,6 +13,7 @@
 #include "dp_ast.h"
 #include "hal.h"
 #include "dp_tx.h"
+#include "dp_stream_stats.h"
 #ifdef CPTCFG_QCN_EXTN
 #include "qcn_extns/dp.h"
 #endif
@@ -273,6 +274,10 @@ struct ath12k_dp_hw_group_wifi8 {
 
 	/* structure for congestion control.*/
 	struct ath12k_wifi8_dp_congestion_control congstn;
+	/* used for stream stats */
+	struct ath12k_wifi8_stream_ctx *stream_ctx;
+	/* serializes stream_ctx access */
+	spinlock_t stream_lock;
 };
 
 struct dp_hw_grp_timer_entry {
