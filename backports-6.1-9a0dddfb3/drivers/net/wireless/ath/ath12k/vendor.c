@@ -11206,6 +11206,12 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 	u8 vap_submode;
 	char *type = NULL;
 	int ret = 0;
+#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
+	struct ath12k_link_vif *arvif;
+	unsigned long links;
+	unsigned long link_id;
+	bool vif_started;
+#endif
 
 	ret = nla_parse(tb, QCA_WLAN_VENDOR_ATTR_CONFIG_MAX, data, data_len,
 			ath12k_wifi_config_policy, NULL);
@@ -11316,15 +11322,13 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 	ppe_vp_type = 1;
 	pr_err("Overriding offload type to passive as DS isn't enabled\n");
 #endif
-	if (wdev->ppe_vp_type != ppe_vp_type)
-		wdev->ppe_vp_type = ppe_vp_type;
-	else
-		return ret;
-
 	vif = wdev_to_ieee80211_vif(wdev);
 	if (!vif) {
-		ath12k_err(NULL, "vif is NULL\n");
-		return -EINVAL;
+		/* Cache the requested type until the VIF is created. */
+		if (wdev->ppe_vp_type != ppe_vp_type)
+			wdev->ppe_vp_type = ppe_vp_type;
+
+		return ret;
 	}
 	if (vif->type == NL80211_IFTYPE_AP_VLAN) {
 		ath12k_dbg(NULL, ATH12K_DBG_PPE, "vif is AP_VLAN\n");
@@ -11337,16 +11341,43 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 	}
 
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
-	if (ppe_vp_type != ATH12K_INVALID_PPE_VP_TYPE &&
-	    ahvif->dp_vif.ppe_vp_num != ATH12K_INVALID_PPE_VP_NUM) {
-		ret = ath12k_vif_update_vp_config(ahvif, ppe_vp_type);
+	lockdep_assert_wiphy(wiphy);
 
-		if (ret)
-			pr_err("ppe_vp mode config update failed\n");
-		else
-			wdev->ppe_vp_type = ppe_vp_type;
+	vif_started = ahvif->deflink.is_started;
+	links = ahvif->links_map;
+	for_each_set_bit(link_id, &links, ATH12K_NUM_MAX_LINKS) {
+		arvif = wiphy_dereference(wiphy, ahvif->link[link_id]);
+		if (arvif && arvif->is_started) {
+			vif_started = true;
+			break;
+		}
 	}
+
+	if (ahvif->dp_vif.ppe_vp_num != ATH12K_INVALID_PPE_VP_NUM &&
+	    ahvif->dp_vif.ppe_vp_type != ppe_vp_type) {
+		if (vif_started) {
+			ath12k_err(NULL,
+				   "runtime change of ppe_vp_type not supported for %s (configured:%d requested:%d)\n",
+				   wdev->netdev->name,
+				   ahvif->dp_vif.ppe_vp_type, ppe_vp_type);
+			return -EOPNOTSUPP;
+		}
+
+		ret = ath12k_vif_update_vp_config(ahvif, ppe_vp_type);
+		if (ret) {
+			ath12k_err(NULL,
+				   "ppe_vp mode config update failed for %s\n",
+				   wdev->netdev->name);
+			return ret;
+		}
+	}
+
 #endif
+
+	if (wdev->ppe_vp_type != ppe_vp_type)
+		wdev->ppe_vp_type = ppe_vp_type;
+	else
+		return ret;
 
 	pr_info("[%s] vendor cmd type [%s] %d (%s) state %d\n",
 		current->comm,  wdev->netdev->name, wdev->ppe_vp_type,
