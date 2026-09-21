@@ -2570,7 +2570,7 @@ ath12k_dp_mon_tx_update_mon_info(struct ath12k_pdev_dp *dp_pdev,
 				 struct hal_tx_mon_status_info *status_info,
 				 bool contains_host_frames,
 				 bool is_response_frame,
-				 u8 user_idx)
+				 u8 user_idx, u64 mlo_tstamp_offset)
 {
 	struct hal_rx_mon_ppdu_info *rx_status;
 	u8 sifs, tx_time;
@@ -2596,9 +2596,11 @@ ath12k_dp_mon_tx_update_mon_info(struct ath12k_pdev_dp *dp_pdev,
 			tx_time = ATH12K_ACK_TX_TIME_US;
 
 		mon_info->tsft = rx_status->tsft + sifs + tx_time;
+		if (rx_status->tsft)
+			mon_info->tsft += mlo_tstamp_offset;
 	} else {
 		if (rx_status->tsft)
-			mon_info->tsft = rx_status->tsft;
+			mon_info->tsft = rx_status->tsft + mlo_tstamp_offset;
 	}
 
 	tx_mon_hw_set(mon_info, END);
@@ -3331,7 +3333,7 @@ ath12k_dp_mon_tx_deliver_frame(struct ath12k_pdev_dp *dp_pdev,
 			       struct hal_tx_mon_status_info *status_info,
 			       bool contains_host_frames,
 			       bool is_response_frame,
-			       u8 user_idx)
+			       u8 user_idx, u64 mlo_tstamp_offset)
 {
 	struct ieee80211_rate_status rate_status = {};
 	struct ieee80211_tx_status status = {
@@ -3348,7 +3350,8 @@ ath12k_dp_mon_tx_deliver_frame(struct ath12k_pdev_dp *dp_pdev,
 	ath12k_dp_mon_tx_update_mon_info(dp_pdev, &status.mon_info,
 					 ppdu_info, status_info,
 					 contains_host_frames,
-					 is_response_frame, user_idx);
+					 is_response_frame, user_idx,
+					 mlo_tstamp_offset);
 
 	ath12k_dp_mon_tx_update_spl_pkt_cap_stats(dp_pdev, status_info);
 
@@ -3446,7 +3449,8 @@ ath12k_dp_mon_tx_deliver_single_ppdu(struct ath12k_pdev_dp *dp_pdev,
 				     struct hal_tx_mon_status_info *status_info,
 				     struct sk_buff_head *mpdu_q,
 				     u8 user_idx,
-				     struct dp_mon_tx_ppdu_info *ppdu_context)
+				     struct dp_mon_tx_ppdu_info *ppdu_context,
+				     u64 mlo_tstamp_offset)
 {
 	struct ieee80211_hw *hw;
 	struct sk_buff *mpdu;
@@ -3514,7 +3518,8 @@ ath12k_dp_mon_tx_deliver_single_ppdu(struct ath12k_pdev_dp *dp_pdev,
 		ath12k_dp_mon_tx_deliver_frame(dp_pdev, hw, mpdu,
 					       ppdu_info, status_info,
 					       contains_host_frames,
-					       false, user_idx);
+					       false, user_idx,
+					       mlo_tstamp_offset);
 		delivered++;
 		ATH12K_TX_MON_STAT_INC(dp_pdev, total_frames_delivered);
 	}
@@ -3523,7 +3528,8 @@ ath12k_dp_mon_tx_deliver_single_ppdu(struct ath12k_pdev_dp *dp_pdev,
 		ath12k_dp_mon_tx_deliver_frame(dp_pdev, hw, resp_skb,
 					       rx_ppdu_info, status_info,
 					       contains_host_frames,
-					       true, user_idx);
+					       true, user_idx,
+					       mlo_tstamp_offset);
 		delivered++;
 		ATH12K_TX_MON_STAT_INC(dp_pdev, total_frames_delivered);
 
@@ -3535,6 +3541,37 @@ ath12k_dp_mon_tx_deliver_single_ppdu(struct ath12k_pdev_dp *dp_pdev,
 			   "TX monitor: Delivered %d frames for user %u\n",
 			   delivered, user_idx);
 	}
+}
+
+/*
+ * Wi-Fi 7 TX monitor TLVs carry a Global TS. Firmware supplies the MLO offset
+ * through HTT_T2H_MSG_TYPE_MLO_TIMESTAMP_OFFSET_IND; add it to Global TS to
+ * obtain TSFT. On Wi-Fi 8 (Boron), Global TS is already synchronized to TSFT
+ * and must not be adjusted.
+ * Snapshot both halves under data_lock so a new indication cannot produce a
+ * torn 64-bit offset while this PPDU is being delivered.
+ */
+static u64
+ath12k_dp_tx_mon_get_mlo_tstamp_offset(struct ath12k_pdev_dp *dp_pdev)
+{
+	struct ath12k *ar = dp_pdev->ar;
+	struct ath12k_pdev *pdev;
+	u32 lo, hi;
+	u64 offset;
+
+	if (!ar || !ar->pdev ||
+	    !ar->ab->hw_params->tx_mon_tsf_needs_mlo_offset)
+		return 0;
+
+	spin_lock_bh(&ar->data_lock);
+	pdev = ar->pdev;
+	lo = pdev->timestamp.mlo_offset_lo;
+	hi = pdev->timestamp.mlo_offset_hi;
+	spin_unlock_bh(&ar->data_lock);
+
+	offset = (u64)lo | ((u64)hi << 32);
+
+	return offset;
 }
 
 /**
@@ -3554,9 +3591,17 @@ int ath12k_dp_tx_mon_deliver_ppdu(struct ath12k_pdev_dp *dp_pdev,
 		&mon_data->prot_ppdu_info.tx_info;
 	struct sk_buff_head *mpdu_q;
 	u32 num_users;
+	u64 mlo_tstamp_offset;
 
 	if (!mon_data)
 		return -EINVAL;
+
+	/*
+	 * Use one offset for every data/protection MPDU and synthetic response in
+	 * this PPDU. The hardware capability leaves this at zero when Global TS is
+	 * already synchronized to TSFT.
+	 */
+	mlo_tstamp_offset = ath12k_dp_tx_mon_get_mlo_tstamp_offset(dp_pdev);
 
 	num_users = data_ppdu_info->num_users;
 	if (num_users > HAL_MAX_UL_MU_USERS)
@@ -3568,7 +3613,8 @@ int ath12k_dp_tx_mon_deliver_ppdu(struct ath12k_pdev_dp *dp_pdev,
 						     data_ppdu_info,
 						     &mon_data->data_status_info,
 						     mpdu_q, i,
-						     &mon_data->data_ppdu_info);
+						     &mon_data->data_ppdu_info,
+						     mlo_tstamp_offset);
 
 		if (num_users > ATH12K_NUM_SU_USER)
 			ATH12K_TX_MON_STAT_INC(dp_pdev, mu_user_frame);
@@ -3578,7 +3624,8 @@ int ath12k_dp_tx_mon_deliver_ppdu(struct ath12k_pdev_dp *dp_pdev,
 						     prot_ppdu_info,
 						     &mon_data->prot_status_info,
 						     mpdu_q, i,
-						     &mon_data->prot_ppdu_info);
+						     &mon_data->prot_ppdu_info,
+						     mlo_tstamp_offset);
 	}
 
 	if (prot_ppdu_info->is_used)
