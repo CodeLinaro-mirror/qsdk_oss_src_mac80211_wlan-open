@@ -4662,7 +4662,17 @@ void ath12k_reg_free(struct ath12k_base *ab)
 	}
 
 	for (i = 0; i < ab->num_radios; i++) {
+		struct ath12k_afc_info *staged;
 		struct ath12k *ar = ab->pdevs[i].ar;
+
+		spin_lock_bh(&ab->base_lock);
+		staged = ab->afc_frag_info[i];
+		if (staged) {
+			ath12k_free_afc_power_event_info(staged);
+			kfree(staged);
+			ab->afc_frag_info[i] = NULL;
+		}
+		spin_unlock_bh(&ab->base_lock);
 
 		if (ar && ar->supports_6ghz) {
 			ath12k_dbg(ab, ATH12K_DBG_REG,

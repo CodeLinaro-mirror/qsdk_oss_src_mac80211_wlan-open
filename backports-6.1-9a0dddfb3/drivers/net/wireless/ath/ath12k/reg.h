@@ -299,6 +299,13 @@ struct ath12k_afc_host_request {
  * @afc_req: Pointer to the current AFC host request structure.
  *           This holds the most recent AFC request data including frequency ranges,
  *           operating classes, and location (if available).
+ *
+ * @total_frags: Total number of WMI_AFC_EVENTID fragments in this AFC event sequence
+ *
+ * @cur_frag_num: Current fragment number received in WMI_AFC_EVENTID
+ *                (1-based, i.e., the first fragment is numbered 1, not 0)
+ *
+ * @blacklist_indication: More HW blacklist fragments are expected
  */
 
 struct ath12k_afc_info {
@@ -312,6 +319,11 @@ struct ath12k_afc_info {
 	u32 afc_wfa_version;
 	bool is_6g_afc_expiry_event_received;
 	struct ath12k_afc_host_request *afc_req;
+	u8 total_frags;
+	u8 cur_frag_num;
+#ifdef CPTCFG_QCN_EXTN
+	bool blacklist_indication;
+#endif
 };
 
 /**

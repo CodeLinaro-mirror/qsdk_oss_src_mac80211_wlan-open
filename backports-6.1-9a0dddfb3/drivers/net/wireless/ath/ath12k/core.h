@@ -3283,6 +3283,10 @@ struct ath12k_base {
 	 * registration.
 	 */
 	struct ath12k_afc_expiry_info afc_exp_info[MAX_RADIOS];
+
+	/* AFC fragment data staged per pdev until the final fragment arrives */
+	struct ath12k_afc_info *afc_frag_info[MAX_RADIOS];
+
 	/* 6 GHz standard power rules from cc ext event are saved here
 	 * as it should not be updated to cfg unless we have a AFC
 	 * response
