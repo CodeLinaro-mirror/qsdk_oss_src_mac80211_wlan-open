@@ -136,6 +136,9 @@ struct ath12k_generic_iter {
 /* Default management Tx retry limit in firmware */
 #define ATH12K_MGMT_TX_RETRY_LIMIT_DEFAULT 4
 
+#define ATH12K_ANTENNA_GAIN_MAX		30
+#define ATH12K_ANTENNA_GAIN_6G_MASK	0x8000
+
 enum ath12k_supported_bw {
 	ATH12K_BW_20    = 0,
 	ATH12K_BW_40    = 1,

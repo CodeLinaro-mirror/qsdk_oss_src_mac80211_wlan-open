@@ -4782,7 +4782,7 @@ static int nl80211_set_wiphy(struct sk_buff *skb, struct genl_info *info)
 	}
 
 	if (info->attrs[NL80211_ATTR_WIPHY_ANTENNA_GAIN]) {
-		int idx, dbi = 0;
+		int idx, dbi = 0, radio_idx;
 
 		if (!rdev->ops->set_antenna_gain) {
 			result = -EOPNOTSUPP;
@@ -4791,8 +4791,10 @@ static int nl80211_set_wiphy(struct sk_buff *skb, struct genl_info *info)
 
 		idx = NL80211_ATTR_WIPHY_ANTENNA_GAIN;
 		dbi = nla_get_u32(info->attrs[idx]);
+		radio_idx = info->attrs[NL80211_ATTR_WIPHY_RADIO_INDEX] ?
+			    nla_get_u8(info->attrs[NL80211_ATTR_WIPHY_RADIO_INDEX]) : -1;
 
-		result = rdev->ops->set_antenna_gain(&rdev->wiphy, dbi);
+		result = rdev->ops->set_antenna_gain(&rdev->wiphy, dbi, radio_idx);
 		if (result)
 			goto out;
 	}

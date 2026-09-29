@@ -217,8 +217,14 @@ int ieee80211_hw_config(struct ieee80211_local *local, int radio_idx, u32 change
 			   IEEE80211_CONF_CHANGE_POWER |
 			   IEEE80211_CONF_CHANGE_SMPS));
 
-	if (changed && local->open_count) {
-		ret = drv_config(local, -1, changed);
+	/* Antenna gain is a pdev-level firmware param, independent of any
+	 * vdev/interface being up, so an antenna-gain-only change must
+	 * reach the driver even when local->open_count is still zero.
+	 * Any other (or combined) change keeps requiring an open interface.
+	 */
+	if (changed &&
+	    (local->open_count || changed == IEEE80211_CONF_CHANGE_ANTENNA_GAIN)) {
+		ret = drv_config(local, radio_idx, changed);
 		/*
 		 * Goal:
 		 * HW reconfiguration should never fail, the driver has told
@@ -270,7 +276,8 @@ void ieee80211_hw_conf_init(struct ieee80211_local *local)
 {
 	u32 changed = ~(IEEE80211_CONF_CHANGE_CHANNEL |
 			IEEE80211_CONF_CHANGE_POWER |
-			IEEE80211_CONF_CHANGE_SMPS);
+			IEEE80211_CONF_CHANGE_SMPS |
+			IEEE80211_CONF_CHANGE_ANTENNA_GAIN);
 
 	if (WARN_ON(!local->open_count))
 		return;

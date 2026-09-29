@@ -2561,8 +2561,54 @@ err:
 	return ret;
 }
 
+static int ath12k_mac_op_ant_gain(struct ieee80211_hw *hw, int radio_idx)
+{
+	struct ath12k_hw *ah = hw->priv;
+	struct wiphy *wiphy = hw->wiphy;
+	enum nl80211_band band;
+	struct ath12k *ar;
+	u32 value = 0;
+	int dbi, ret = 0;
+
+	if (radio_idx < 0 || radio_idx >= ah->num_radio)
+		return -EINVAL;
+
+	ar = &ah->radio[radio_idx];
+	dbi = wiphy->radio_cfg[radio_idx].antenna_gain;
+
+	if (dbi < 0 || dbi > ATH12K_ANTENNA_GAIN_MAX) {
+		ath12k_err(ar->ab, "set_antenna_gain: value %d out of range [0..%d]\n",
+			   dbi, ATH12K_ANTENNA_GAIN_MAX);
+		return -EINVAL;
+	}
+
+	band = ath12k_get_band_based_on_freq(ar->chan_info.low_freq);
+	if (band == NL80211_BAND_6GHZ) {
+		value = (u32)(dbi | ATH12K_ANTENNA_GAIN_6G_MASK);
+		ret = ath12k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_ANTENNA_GAIN,
+						value, ar->pdev->pdev_id);
+	} else {
+		/* Antenna gain configuration is supported only for the 6 GHz
+		 * band. 2.4 GHz and 5 GHz are not supported because this WMI
+		 * param updates only regulatory power and not CTL power.
+		 */
+		ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
+			   "Antenna gain configuration is supported only for 6 GHz radio (current band %d)\n",
+			   band);
+	}
+
+	if (ret)
+		ath12k_err(ar->ab, "set_antenna_gain: WMI failed radio %d dbi %d: %d\n",
+			   radio_idx, dbi, ret);
+
+	return ret;
+}
+
 int ath12k_mac_op_config(struct ieee80211_hw *hw, int radio_idx, u32 changed)
 {
+	if ((changed & IEEE80211_CONF_CHANGE_ANTENNA_GAIN))
+		return ath12k_mac_op_ant_gain(hw, radio_idx);
+
 	return 0;
 }
 EXPORT_SYMBOL(ath12k_mac_op_config);
