@@ -765,13 +765,15 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 	if (unlikely(msdu_info->tid_override))
 		ath12k_wifi_qos_hlos_tid(hal_tcl_desc, msdu_info->tid);
 
-	if (unlikely(skb->mark & SDWF_VALID_MASK)) {
-		ath12k_wifi7_dp_qos_update(dp, dp_pdev, skb->mark, hal_tcl_desc,
-					   0, dp_peer, dp_link_vif->link_id);
-		ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
-						      &skb->mark,
-						      qos_nw_delay,
-						      skb_headlen(skb));
+	if (unlikely(u32_get_bits(skb->mark, SDWF_TAG_ID) == SDWF_VALID_TAG)) {
+		if (unlikely(skb->mark & SDWF_VALID_MASK)) {
+			ath12k_wifi7_dp_qos_update(dp, dp_pdev, skb->mark, hal_tcl_desc,
+						   0, dp_peer, dp_link_vif->link_id);
+			ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
+							      &skb->mark,
+							      qos_nw_delay,
+							      skb_headlen(skb));
+		}
 	}
 
 	if (unlikely(dp_peer)) {
@@ -866,13 +868,15 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 	if (unlikely(msdu_info->tid_override))
 		ath12k_wifi_qos_hlos_tid(&tcl_desc, msdu_info->tid);
 
-	if (unlikely(skb->mark & SDWF_VALID_MASK)) {
-		ath12k_wifi7_dp_qos_update(dp, dp_pdev, skb->mark, &tcl_desc,
-					   0, dp_peer, dp_link_vif->link_id);
-		ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
-						      &skb->mark,
-						      qos_nw_delay,
-						      skb_headlen(skb));
+	if (unlikely(u32_get_bits(skb->mark, SDWF_TAG_ID) == SDWF_VALID_TAG)) {
+		if (unlikely(skb->mark & SDWF_VALID_MASK)) {
+			ath12k_wifi7_dp_qos_update(dp, dp_pdev, skb->mark, &tcl_desc,
+						   0, dp_peer, dp_link_vif->link_id);
+			ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
+							      &skb->mark,
+							      qos_nw_delay,
+							      skb_headlen(skb));
+		}
 	}
 
 	if (unlikely(dp_peer)) {

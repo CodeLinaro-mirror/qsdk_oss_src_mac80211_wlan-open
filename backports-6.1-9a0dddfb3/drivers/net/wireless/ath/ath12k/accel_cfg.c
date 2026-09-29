@@ -25,7 +25,8 @@ u32 ath_encode_mlo_metadata(u8 link_id)
 	return mlo_metadata;
 }
 
-u32 ath_encode_metadata(u8 link_id, u16 msduq_peer)
+static
+u32 ath_encode_metadata_internal(u8 link_id, u16 msduq_peer, u16 stream_id)
 {
 	u32 metadata = 0;
 
@@ -35,7 +36,22 @@ u32 ath_encode_metadata(u8 link_id, u16 msduq_peer)
 	if (msduq_peer != SDWF_PEER_MSDUQ_INVALID)
 		metadata |= ath_encode_sdwf_metadata(msduq_peer);
 
+	if (stream_id < STREAM_ID_MAX) {
+		/*
+		 * If stream id is valid then replace peer_id with stream id
+		 * Clear peer_id bits and then encode stream_id
+		 */
+		metadata &= ~SDWF_PEER_ID;
+		metadata |= u32_encode_bits(stream_id & 0xFF, STREAM_ID_MASK);
+		metadata |= u32_encode_bits(1, STREAM_ID_VALID_MASK);
+	}
+
 	return metadata;
+}
+
+u32 ath_encode_metadata(u8 link_id, u16 msduq_peer)
+{
+	return ath_encode_metadata_internal(link_id, msduq_peer, STREAM_ID_MAX);
 }
 
 /**
@@ -229,6 +245,7 @@ u32 ath12k_get_metadata_info(struct ath_dp_metadata_param *md_param)
 	u16 msduq_peer = SDWF_PEER_MSDUQ_INVALID;
 	u8 *dest_mac = NULL;
 	u8 link_id = ATH12k_MLO_LINK_ID_INVALID;
+	u16 stream_id = STREAM_ID_INVALID;
 
 	if (!md_param)
 		return metadata;
@@ -262,19 +279,25 @@ u32 ath12k_get_metadata_info(struct ath_dp_metadata_param *md_param)
 
 	ath12k_get_ingress_mlo_dev_info(dest_dev, wdev, dest_mac, &link_id, md_param);
 
+	md_param->stream_param.valid = false;
+
 	if (md_param->is_sawf_param_valid) {
 		msduq_peer = ath12k_sdwf_get_msduq_peer(wdev, dest_mac,
 				&md_param->sawf_param,
-				md_param->is_scs_mscs);
+				md_param->is_scs_mscs,
+				&stream_id);
 
 		if (msduq_peer != SDWF_PEER_MSDUQ_INVALID) {
 			md_param->sawf_param.msduq = msduq_peer & 0x3F;
 			md_param->sawf_param.msduq_valid = true;
-			md_param->stream_param.valid = false;
+			if (stream_id < STREAM_ID_MAX) {
+				md_param->stream_param.stream_id = stream_id;
+				md_param->stream_param.valid = true;
+			}
 		}
 	}
 
-	metadata = ath_encode_metadata(link_id, msduq_peer);
+	metadata = ath_encode_metadata_internal(link_id, msduq_peer, stream_id);
 
 	if (md_param->ast_param.valid) {
 		ath12k_dbg_level(NULL, ATH12K_DBG_PEER, ATH12K_DBG_L2,
