@@ -1942,6 +1942,9 @@ void ath12k_tfs_delete_rules(struct ath12k_sta *ahsta);
 #define ATH12K_MAX_5G_LOW_BAND_FREQ  5330
 #define ATH12K_MIN_5G_HIGH_BAND_FREQ 5490
 
+/* Board IDs */
+#define ATH12K_BOARD_ID_RDP525_6GH       0x6008
+
 /* Per-radio band filter bitmask — used by ath12k_band_filter_ctx */
 #define ATH12K_BAND_FILTER_2GHZ       BIT(0)
 #define ATH12K_BAND_FILTER_5GHZ_LOW   BIT(1)
