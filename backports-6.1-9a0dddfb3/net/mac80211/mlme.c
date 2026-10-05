@@ -387,7 +387,12 @@ ieee80211_determine_ap_chan(struct ieee80211_sub_if_data *sdata,
 		}
 		no_vht = true;
 	} else if (sband->band == NL80211_BAND_2GHZ) {
+#ifdef CPTCFG_QCN_EXTN
+		no_vht = !ieee80211_vht_11ng_enabled_extn(&sdata->vif,
+							 sband->band);
+#else
 		no_vht = true;
+#endif /* CPTCFG_QCN_EXTN */
 	} else if (!ieee80211_chandef_vht_oper(&sdata->local->hw,
 					       vht_cap_info,
 					       vht_oper, ht_oper,
@@ -6734,6 +6739,12 @@ ieee80211_determine_our_sta_mode(struct ieee80211_sub_if_data *sdata,
 				 "no VHT support on 5 GHz, limiting to HT\n");
 		goto out;
 	}
+
+#ifdef CPTCFG_QCN_EXTN
+	if (vht_cap.vht_supported &&
+	    ieee80211_vht_11ng_enabled_extn(&sdata->vif, sband->band))
+		conn->mode = IEEE80211_CONN_MODE_VHT;
+#endif /* CPTCFG_QCN_EXTN */
 
 	/* VHT - if we have - is fine, including 80 MHz, check 160 below again */
 	if (sband->band != NL80211_BAND_2GHZ) {
