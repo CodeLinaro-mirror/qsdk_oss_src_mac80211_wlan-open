@@ -2463,6 +2463,8 @@ void ath12k_spectral_deinit(struct ath12k_base *ab)
  * Clamps the INI value to the valid range [MIN, HW_LIMIT].
  * Values above the HW limit (4095) are capped with a warning.
  * Values below the minimum (512) are raised with a warning.
+ * A value of 0 is a sentinel meaning "disable spectral entirely" and is
+ * returned as-is without clamping.
  *
  * Returns: Validated scan count value
  */
@@ -2578,9 +2580,18 @@ int ath12k_spectral_init(struct ath12k_base *ab)
 	if (!ab->hw_params->spectral.fft_sz)
 		return 0;
 
+#ifdef CPTCFG_QCN_EXTN
+	if (ath12k_cfg_get(ab, ATH12K_CFG_SPECTRAL_SCAN_COUNT_MAX) == 0) {
+		ath12k_info(ab,
+			    "spectral: disabled via INI (scan_count_max=0)\n");
+		return 0;
+	}
+#endif /* CPTCFG_QCN_EXTN */
+
 	for (i = 0; i < ab->num_radios; i++) {
 		ar = ab->pdevs[i].ar;
 		sp = &ar->spectral;
+		sp->enabled = false;
 
 		ret = ath12k_dbring_get_cap(ar->ab, ar->pdev_idx,
 					    WMI_DIRECT_BUF_SPECTRAL,
@@ -2604,6 +2615,14 @@ int ath12k_spectral_init(struct ath12k_base *ab)
 		INIT_WORK(&sp->scan_timeout_work, ath12k_spectral_timeout_work);
 		INIT_WORK(&sp->agile_dma_rebind_work,
 			  ath12k_spectral_agile_dma_rebind_work);
+
+#ifdef CPTCFG_QCN_EXTN
+		sp->scan_count_max =
+			ath12k_spectral_validate_scan_count_max(ab,
+				ath12k_cfg_get(ab,
+					       ATH12K_CFG_SPECTRAL_SCAN_COUNT_MAX),
+				i);
+#endif /* CPTCFG_QCN_EXTN */
 
 		ret = ath12k_spectral_ring_alloc(ar, &db_cap);
 		if (ret) {
@@ -2660,18 +2679,10 @@ int ath12k_spectral_init(struct ath12k_base *ab)
 		}
 		sp->dbr_buff_debug = false;
 		ath12k_spectral_timestamp_war_init(ar);
-		sp->enabled = true;
 
 		spin_unlock_bh(&sp->lock);
 
-		/* Read spectral scan count max from chip-specific INI.*/
 #ifdef CPTCFG_QCN_EXTN
-		sp->scan_count_max =
-			ath12k_spectral_validate_scan_count_max(ab,
-				ath12k_cfg_get(ab,
-					       ATH12K_CFG_SPECTRAL_SCAN_COUNT_MAX),
-				i);
-
 		ath12k_info(ab,
 			    "spectral: scan_count_max=%u (pdev %d, valid range: %u-%u)\n",
 			    sp->scan_count_max, i,
@@ -2687,8 +2698,10 @@ int ath12k_spectral_init(struct ath12k_base *ab)
 		if (ret) {
 			ath12k_warn(ab, "failed to register spectral for pdev %d\n",
 				    i);
+			ath12k_spectral_ring_free(ar);
 			goto deinit;
 		}
+		sp->enabled = true;
 	}
 
 	return 0;
