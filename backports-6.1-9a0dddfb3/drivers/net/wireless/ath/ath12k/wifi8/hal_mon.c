@@ -2952,6 +2952,35 @@ ath12k_wifi8_hal_mon_rx_ppdu_eu_stats_info_parse(const void *tlv_data, u32 useri
 							       ppdu_info);
 }
 
+/**
+ * ath12k_wifi8_hal_mon_populate_ppdu_info() - Populate puncture mode from
+ *	punctured_pattern for WiFi 8 PPDUs.
+ * @ppdu_info: Monitor PPDU info structure to update.
+ *
+ * Converts the 16-bit puncture bitmap (punctured_pattern) received in the
+ * HAL_PHYRX_COMMON_USER_INFO TLV into a puncture mode enum (punc_bw) using
+ * ath12k_dp_mon_get_puncture_type(). In the puncture bitmap, a bit set to 1
+ * indicates an active 20 MHz subband and a bit set to 0 indicates a punctured
+ * subband.
+ */
+static void
+ath12k_wifi8_hal_mon_populate_ppdu_info(struct hal_rx_mon_ppdu_info *ppdu_info)
+{
+	u16 puncture_pattern;
+	int punc_mode;
+
+	if (!ppdu_info)
+		return;
+
+	puncture_pattern = ppdu_info->punctured_pattern;
+	punc_mode = ath12k_dp_mon_get_puncture_type(puncture_pattern,
+						    ppdu_info->bw);
+	if (punc_mode == ATH12K_PUNCTURE_INVALID)
+		return;
+
+	ppdu_info->punc_bw = punc_mode;
+}
+
 enum hal_rx_mon_status
 ath12k_wifi8_hal_mon_rx_parse_status_tlv(struct ath12k_hal *hal,
 					 struct hal_rx_mon_ppdu_info *ppdu_info,
@@ -3190,6 +3219,12 @@ ath12k_wifi8_hal_mon_rx_parse_status_tlv(struct ath12k_hal *hal,
 					      HAL_RX_PHY_CMN_USER_INFO0_GI);
 		ltf_size = le32_get_bits(cmn_usr_info->info0,
 					 HAL_RX_PHY_CMN_USER_INFO0_LTF_SIZE);
+
+		ppdu_info->punctured_pattern =
+			le32_get_bits(cmn_usr_info->info1,
+				      HAL_RX_PHY_CMN_USER_INFO1_PUNC_PAT);
+
+		ath12k_wifi8_hal_mon_populate_ppdu_info(ppdu_info);
 
 		known = __le32_to_cpu(eht->known);
 		known |= IEEE80211_RADIOTAP_EHT_KNOWN_GI;

@@ -2076,9 +2076,9 @@ ath12k_dp_mon_compute_rssi_accuracy(struct ath12k_dp_link_peer_rx_signal_stats *
 	int chain, seg, n_subbands, n_active_chains = 0;
 	u32 rx_chainmask = rssi_offsets->curr_rx_chainmask;
 	s8 err_corr;
-	const s8 *rssi_sb = NULL;
+	const u8 *rssi_sb = NULL;
 	int n_active_segs = 0;
-	s8 rssi_db_per_seg = 0;
+	u8 rssi_db_per_seg = 0;
 	u8 rssi_db_per_seg_with_corr = 0;
 	s16 nf = 0;	/* Noise floor */
 	unsigned long rssi_sc, rssi_sc_avg = 0;
@@ -2133,8 +2133,20 @@ ath12k_dp_mon_compute_rssi_accuracy(struct ath12k_dp_link_peer_rx_signal_stats *
 		for (seg = 0; seg < n_subbands && seg < HAL_RX_MAX_SUBBANDS; seg++) {
 			rssi_db_per_seg = rssi_sb[seg];
 
-			/* 128 (0x80 as u8) == inactive subband marker */
-			if ((u8)rssi_db_per_seg == ATH12K_RSSI_DB_PER_SUBBAND_INVALID)
+			/* 0x80 == inactive subband marker */
+			if (rssi_db_per_seg == ATH12K_RSSI_DB_PER_SUBBAND_INVALID)
+				continue;
+
+			/*
+			 * Skip punctured subbands using the puncture bitmap.
+			 * In punctured_pattern, bit N = 1 means subband N is
+			 * active; bit N = 0 means subband N is punctured.
+			 * Only apply the filter when punctured_pattern is
+			 * non-zero (i.e., the field has been populated from
+			 * the HAL_PHYRX_COMMON_USER_INFO TLV).
+			 */
+			if (ppdu_info->punctured_pattern &&
+			    !(ppdu_info->punctured_pattern & BIT(seg)))
 				continue;
 
 			if (!use_linear_gain_corr) {
@@ -2145,16 +2157,16 @@ ath12k_dp_mon_compute_rssi_accuracy(struct ath12k_dp_link_peer_rx_signal_stats *
 				 * BW_offset is already handled by db_add().
 				 * avg_nf_dbm is not needed as Max_NF is used.
 				 */
-				err_corr = (s8)ppdu_info->rssi_region_offset +
+				err_corr = ppdu_info->rssi_region_offset +
 					   (s8)rssi_offsets->rssi_temp_offset;
-				if ((u8)rssi_db_per_seg >=
+				if (rssi_db_per_seg >=
 				    (u8)rssi_offsets->xlna_bypass_threshold)
 					err_corr +=
 						(s8)rssi_offsets->xlna_bypass_offset;
 			}
 
 			/* u8 addition matches FW's RSSI_SCALE_UP(raw_val + gcomp) */
-			rssi_db_per_seg_with_corr = (u8)rssi_db_per_seg + (u8)err_corr;
+			rssi_db_per_seg_with_corr = rssi_db_per_seg + (u8)err_corr;
 			scaled[n_active_segs++] = (u16)rssi_db_per_seg_with_corr *
 							ATH12K_RSSI_SCALE_FACTOR;
 		}
@@ -3649,6 +3661,7 @@ int ath12k_dp_mon_get_puncture_type(u16 puncture_pattern, u8 bw)
 	}
 	return NO_PUNCTURE;
 }
+EXPORT_SYMBOL(ath12k_dp_mon_get_puncture_type);
 
 void *ath12k_dp_mon_skb_get_frag_addr(struct sk_buff *skb, u8 idx)
 {
