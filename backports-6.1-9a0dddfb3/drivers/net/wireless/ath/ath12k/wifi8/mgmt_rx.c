@@ -798,6 +798,26 @@ static u8 ath12k_wifi8_mgmt_rx_get_hw_link_id(struct ath12k_base *ab,
 	}
 }
 
+static bool
+ath12k_wifi8_is_link_reconfig_req(struct sk_buff *mmpdu)
+{
+	struct ieee80211_mgmt *mgmt = (struct ieee80211_mgmt *)mmpdu->data;
+
+	if (!ieee80211_is_action(mgmt->frame_control) ||
+	    mmpdu->len < IEEE80211_MIN_ACTION_SIZE  + 1)
+		return false;
+
+	if ((mgmt->u.action.category == WLAN_CATEGORY_PROTECTED_EHT &&
+	     mgmt->u.action.u.ml_reconf_req.action_code ==
+			WLAN_PROTECTED_EHT_ACTION_LINK_RECONFIG_REQ) ||
+	     (mgmt->u.action.category == WLAN_CATEGORY_PROTECTED_UHR &&
+	      mgmt->u.action.u.uhr_link_reconf_req.action_code ==
+			WLAN_PROTECTED_UHR_ACTION_LINK_RECONFIG_REQ))
+		return true;
+
+	return false;
+}
+
 static void
 ath12k_wifi8_mgmt_rx_cu_mem_update(struct ath12k *ar, struct sk_buff *mmpdu,
 				   u32 peer_metadata)
@@ -810,7 +830,8 @@ ath12k_wifi8_mgmt_rx_cu_mem_update(struct ath12k *ar, struct sk_buff *mmpdu,
 	hdr = (struct ieee80211_hdr *)mmpdu->data;
 
 	if (ieee80211_is_assoc_req(hdr->frame_control) ||
-	    ieee80211_is_reassoc_req(hdr->frame_control)) {
+	    ieee80211_is_reassoc_req(hdr->frame_control) ||
+	    ath12k_wifi8_is_link_reconfig_req(mmpdu)) {
 		ver = ath12k_core_get_peer_metadata_ver(ar->ab);
 		u8 vdev_id = ath12k_wifi8_mgmt_rx_get_vdev_id(ar->ab,
 							       ver,
