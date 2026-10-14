@@ -1127,6 +1127,12 @@ struct hal_srng {
 			/* Cached tail pointer */
 			u32 cached_tp;
 
+			/* Cached head pointer, needed for TX batching,
+			 * to temporarily store the hp, before a decision
+			 * is made to write it to HW.
+			 */
+			u32 cached_hp;
+
 			/* Head pointer location to be updated by SW - This
 			 * will be a register address and need not be accessed
 			 * through SW structure
@@ -1139,6 +1145,9 @@ struct hal_srng {
 
 			/* tail pointer at access end */
 			u32 last_tp;
+
+			/* IRQ enabled/disabled flag */
+			bool irq_enabled;
 		} src_ring;
 	} u;
 };
@@ -1873,7 +1882,7 @@ static inline void ath12k_hal_dma_free_coherent(struct device *dev, size_t size,
 static inline
 void ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(struct hal_srng *srng)
 {
-	writel_relaxed(srng->u.src_ring.hp, srng->u.src_ring.hp_addr_direct);
+	writel_relaxed(srng->u.src_ring.cached_hp, srng->u.src_ring.hp_addr_direct);
 	srng->timestamp = jiffies;
 }
 
@@ -1914,6 +1923,14 @@ void *ath12k_hal_srng_dst_next_peek_nolock(struct hal_srng *srng)
 
 	return srng->ring_base_vaddr + next_tp;
 }
+
+static inline void ath12k_hal_srng_update_hp(struct hal_srng *srng)
+{
+	srng->u.src_ring.cached_hp = srng->u.src_ring.hp;
+}
+
+struct ath12k_base *
+ath12k_hal_srng_get_ab(struct hal_srng *srng, u32 ring_id);
 
 u8 ath12k_hal_rx_get_msdu_src_link(struct ath12k_base *ab,
 				   struct hal_rx_desc *desc);

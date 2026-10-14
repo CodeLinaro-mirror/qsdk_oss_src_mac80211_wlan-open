@@ -540,6 +540,8 @@ int ath12k_pcic_ext_cfg_gic_msi_irq(struct ath12k_base *ab,
 			}
 #endif
 			ath12k_hif_ppeds_register_interrupts(ab, ring_type, 0, ring_num);
+		} else if (ab->hw_params->ring_mask->tcl_data[i]) {
+			continue;
 		} else {
 #endif
 			netif_napi_add_weight(napi_ndev, &irq_grp->napi,
@@ -742,6 +744,62 @@ void ath12k_pcic_get_msi_address(struct ath12k_base *ab, u32 *msi_addr_lo,
 {
 	*msi_addr_lo = ab->msi.addr_lo;
 	*msi_addr_hi = ab->msi.addr_hi;
+}
+
+int ath12k_pcic_tcl_data_register_interrupts(struct ath12k_base *ab,
+					     int vector, int ring_num, void *ctxt)
+{
+	struct platform_device *pdev = ab->pdev;
+	struct ath12k_ahb *ab_ahb = ath12k_ab_to_ahb(ab);
+	struct ath12k_tcl_data_irq_ctx *tcl_ctx = &ab->dp->tcl_data_irq_ctx;
+	u8 bus_id = ab_ahb->userpd_id - 1;
+	int irq, ret;
+
+	if (ring_num >= ATH12K_TCL_DATA_MAX_RINGS)
+		return -EINVAL;
+
+	irq = ath12k_hif_get_msi_irq(ab, vector);
+	if (irq <= 0)
+		return -EINVAL;
+
+	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
+	snprintf(tcl_ctx->irq_name[ring_num],
+		 sizeof(tcl_ctx->irq_name[ring_num]),
+		 "pcic%d_tcl_data_%d", bus_id, ring_num);
+	ret = devm_request_irq(&pdev->dev, irq,
+			       tcl_ctx->irq_handler,
+			       IRQF_NO_SUSPEND | IRQF_SHARED,
+			       tcl_ctx->irq_name[ring_num],
+			       ctxt);
+	if (ret) {
+		ath12k_err(ab, "failed to request tcl_data irq %d ring %d: %d\n",
+			   irq, ring_num, ret);
+		return ret;
+	}
+
+	tcl_ctx->irq[ring_num] = irq;
+	return 0;
+}
+
+void ath12k_pcic_tcl_data_free_interrupts(struct ath12k_base *ab)
+{
+	struct ath12k_tcl_data_irq_ctx *tcl_ctx = &ab->dp->tcl_data_irq_ctx;
+	struct ath12k_dp *dp = ab->dp;
+	struct dp_srng *srng;
+	struct hal_srng *tcl_ring;
+	int i;
+
+	for (i = 0; i < ab->hw_params->max_tx_ring; i++) {
+		if (!tcl_ctx->irq[i])
+			continue;
+
+		srng = &dp->tx_ring[i].tcl_data_ring;
+		tcl_ring = &ab->hal.srng_list[srng->ring_id];
+
+		disable_irq_nosync(tcl_ctx->irq[i]);
+		devm_free_irq(ab->dev, tcl_ctx->irq[i], tcl_ring);
+		tcl_ctx->irq[i] = 0;
+	}
 }
 
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
@@ -1477,6 +1535,40 @@ void ath12k_pci_ppeds_free_interrupts(struct ath12k_base *ab)
 	devm_free_irq(ab->dev, ab->dp->ppe.ppeds_irq[PPEDS_IRQ_TX_COMPLETION], ab);
 }
 #endif
+
+int ath12k_pci_tcl_data_register_interrupts(struct ath12k_base *ab,
+					    int vector, int ring_num, void *ctxt)
+{
+	struct ath12k_pci *ar_pci = (struct ath12k_pci *)ab->drv_priv;
+	struct ath12k_tcl_data_irq_ctx *tcl_ctx = &ab->dp->tcl_data_irq_ctx;
+	u8 bus_id = pci_domain_nr(ar_pci->pdev->bus);
+	int irq, ret;
+
+	if (ring_num >= ATH12K_TCL_DATA_MAX_RINGS)
+		return -EINVAL;
+
+	irq = ath12k_pci_get_msi_irq(ab, vector);
+	if (irq <= 0)
+		return -EINVAL;
+
+	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
+	snprintf(tcl_ctx->irq_name[ring_num],
+		 sizeof(tcl_ctx->irq_name[ring_num]),
+		 "pci%d_tcl_data_%d", bus_id, ring_num);
+	ret = devm_request_irq(ab->dev, irq,
+			       tcl_ctx->irq_handler,
+			       IRQF_NO_SUSPEND | IRQF_SHARED,
+			       tcl_ctx->irq_name[ring_num],
+			       ctxt);
+	if (ret) {
+		ath12k_err(ab, "failed to request tcl_data irq %d ring %d: %d\n",
+			   irq, ring_num, ret);
+		return ret;
+	}
+
+	tcl_ctx->irq[ring_num] = irq;
+	return 0;
+}
 
 static void ath12k_pcic_sync_mgmt_irqs(struct ath12k_base *ab)
 {

@@ -22,6 +22,17 @@
 #define ATH12K_TX_RING_MASK_4 0
 #endif
 
+#define ATH12K_TCL_RING_MASK_0 0x1
+#define ATH12K_TCL_RING_MASK_1 0x2
+#define ATH12K_TCL_RING_MASK_2 0x4
+#define ATH12K_TCL_RING_MASK_3 0x8
+#if NR_CPUS > 4
+#define ATH12K_TCL_RING_MASK_4 0x10
+#else
+#define ATH12K_TCL_RING_MASK_4 0
+#endif
+
+
 #define ATH12K_RX_RING_MASK_0 0x1
 #define ATH12K_RX_RING_MASK_1 0x2
 #define ATH12K_RX_RING_MASK_2 0x4
@@ -73,11 +84,6 @@
 /*
  * Per-group CPU affinity for the wifi8 extended IRQ groups.
  *
- * Group 14 is required: the fw_tqm2sw WAR ring (TQM2SW7) fires on a
- * dedicated MSI vector (HAL_TQM_HOST_STATUS_RING=1), separate from the
- * regular tqm_status ring.  It must have its own interrupt group so that
- * ath12k_wifi8_dp_fw_tqm2sw_handler() is only invoked when that specific
- * ring has completions, rather than on every group-9 (tqm_status) fire.
  */
 static const int ath12k_wifi8_ext_irq_grp_affinity[] = {
 	0, /* grp0  -> cpu0 */
@@ -94,7 +100,9 @@ static const int ath12k_wifi8_ext_irq_grp_affinity[] = {
 	1, /* grp11 -> cpu1 */
 	2, /* grp12 -> cpu2 */
 	0, /* grp13 -> cpu0 (roaming RX ring) */
-	1, /* grp14 -> cpu1 (fw_tqm2sw WAR ring - dedicated MSI, see above) */
+	0, /* grp14 -> cpu0 */
+	1, /* grp15 -> cpu1 */
+	2, /* grp16 -> cpu2 */
 };
 
 struct ath12k_base;

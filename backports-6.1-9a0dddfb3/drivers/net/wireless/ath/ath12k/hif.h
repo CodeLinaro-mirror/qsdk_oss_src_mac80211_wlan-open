@@ -48,6 +48,10 @@ struct ath12k_hif_ops {
 	int (*set_qrtr_endpoint_id)(struct ath12k_base *ab);
 	void (*config_static_window)(struct ath12k_base *ab);
 	int (*get_msi_irq)(struct ath12k_base *ab, unsigned int vector);
+	/* TCL_DATA IRQ registration */
+	int (*tcl_data_register_interrupts)(struct ath12k_base *ab,
+					    int vector, int ring_num, void *ctxt);
+	void (*tcl_data_free_interrupts)(struct ath12k_base *ab);
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	int (*ppeds_register_interrupts)(struct ath12k_base *ab, int type, int vector,
 					 int ring_num);
@@ -520,6 +524,22 @@ static inline dma_addr_t ath12k_hif_ppeds_get_pci_window_umac_reg_paddr(
 	return 0;
 }
 #endif
+
+static inline int ath12k_hif_tcl_data_register_interrupts(
+		struct ath12k_base *ab, int vector, int ring_num, void *ctxt)
+{
+	if (ab->hif.ops->tcl_data_register_interrupts)
+		return ab->hif.ops->tcl_data_register_interrupts(ab, vector,
+								 ring_num,
+								 ctxt);
+	return 0;
+}
+
+static inline void ath12k_hif_tcl_data_free_interrupts(struct ath12k_base *ab)
+{
+	if (ab->hif.ops->tcl_data_free_interrupts)
+		ab->hif.ops->tcl_data_free_interrupts(ab);
+}
 
 static inline
 int ath12k_hif_mgmt_irq_setup(struct ath12k_base *ab, struct ath12k_mgmt *mgmt)

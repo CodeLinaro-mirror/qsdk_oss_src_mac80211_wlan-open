@@ -706,6 +706,7 @@ static struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = false,
 		.tlv_logger_support = ATH12K_TLV_LOGGER_DISABLED,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "wcn7850 hw2.0",
@@ -822,6 +823,7 @@ static struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = false,
 		.tlv_logger_support = ATH12K_TLV_LOGGER_DISABLED,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "qcn9274 hw2.0",
@@ -961,6 +963,7 @@ static struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = false,
 		.tlv_logger_support = ATH12K_TLV_LOGGER_DISABLED,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "ipq5332 hw1.0",
@@ -1088,6 +1091,7 @@ static struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = false,
 		.tlv_logger_support = ATH12K_TLV_LOGGER_DISABLED,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "qcn6432 hw1.0",
@@ -1193,6 +1197,7 @@ static struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = false,
 		.tlv_logger_support = ATH12K_TLV_LOGGER_DISABLED,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "ipq5424 hw1.0",
@@ -1324,6 +1329,7 @@ static struct ath12k_hw_params ath12k_wifi7_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = false,
 		.tlv_logger_support = ATH12K_TLV_LOGGER_DISABLED,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 };
 

@@ -358,6 +358,7 @@ static void ath12k_wifi8_dp_umac_deinit(struct ath12k_dp *dp)
 	}
 
 	ath12k_status_bufs_init(dp);
+	ath12k_hif_tcl_data_free_interrupts(ab);
 
 	ath12k_wifi8_dp_tx_congestion_control_deinit(dp);
 
@@ -391,6 +392,19 @@ static void ath12k_wifi8_dp_umac_deinit(struct ath12k_dp *dp)
 	ath12k_info(ab, "CUMAC de-init successful");
 }
 
+
+static void ath12k_wifi8_tcl_ext_irq_affinity(struct ath12k_dp *dp, int ring_num,
+					      int msi_grp_num)
+{
+	struct ath12k_tcl_data_irq_ctx *tcl_ctx = &dp->tcl_data_irq_ctx;
+	int cpu = ath12k_wifi8_ext_irq_grp_affinity[msi_grp_num];
+	int irq = tcl_ctx->irq[ring_num];
+
+	if (irq_set_affinity(irq, cpumask_of(cpu)))
+		ath12k_err(dp->ab, "Unable to set affinity for tcl ring %d",
+			   ring_num);
+}
+
 static void ath12k_wifi8_set_ext_irq_affinity(struct ath12k_dp *dp)
 {
 	int i, j, ret;
@@ -408,6 +422,9 @@ static void ath12k_wifi8_set_ext_irq_affinity(struct ath12k_dp *dp)
 
 		for (j = 0; j < irq_grp->num_irq; j++) {
 			int irq = dp->ab->irq_num[irq_grp->irqs[j]];
+
+			if (!irq)
+				continue;
 
 			ret = irq_set_affinity(irq, cpumask_of(cpu));
 			if (ret)
@@ -1782,6 +1799,7 @@ static struct ath12k_dp_arch_ops ath12k_wifi8_dp_arch_ops = {
 	.peer_rx_tid_qref_setup = ath12k_wifi8_peer_rx_tid_qref_setup,
 	.dp_pdev_alloc = ath12k_wifi8_dp_pdev_alloc,
 	.dp_pdev_free = ath12k_wifi8_dp_pdev_free,
+	.tcl_ext_irq_affinity = ath12k_wifi8_tcl_ext_irq_affinity,
 	.rx_fst_attach = ath12k_wifi8_dp_rx_fst_attach,
 	.rx_fst_detach = ath12k_wifi8_dp_rx_fst_detach,
 	.rx_flow_dump_entry = ath12k_wifi8_dp_rx_flow_dump_entry,
@@ -1857,6 +1875,18 @@ static struct ath12k_dp_arch_ops ath12k_wifi8_dp_arch_ops = {
 	.get_coredump_segs = ath12k_wifi8_dp_get_coredump_segs,
 };
 
+irqreturn_t ath12k_wifi8_tcl_data_irq_handler(int irq, void *arg)
+{
+	struct hal_srng *tcl_ring = (struct hal_srng *)arg;
+	struct ath12k_base *ab = ath12k_hal_srng_get_ab(tcl_ring,
+							tcl_ring->ring_id);
+
+	ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(tcl_ring);
+	ath12k_wifi8_hal_srng_irq_disable(ab, tcl_ring);
+
+	return IRQ_HANDLED;
+}
+
 struct ath12k_dp *ath12k_wifi8_dp_init(struct ath12k_base *ab)
 {
 	struct ath12k_dp *dp;
@@ -1892,6 +1922,7 @@ struct ath12k_dp *ath12k_wifi8_dp_init(struct ath12k_base *ab)
 #endif
 
 	dp->ab = ab;
+	dp->tcl_data_irq_ctx.irq_handler = ath12k_wifi8_tcl_data_irq_handler;
 	dp->dev = ab->dev;
 	dp->hw_params = ab->hw_params;
 	dp->hw_peer_stats_support = true;

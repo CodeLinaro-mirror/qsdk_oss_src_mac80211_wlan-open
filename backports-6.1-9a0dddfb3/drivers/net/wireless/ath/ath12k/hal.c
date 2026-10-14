@@ -118,6 +118,16 @@ void ath12k_hal_write_reoq_lut_addr(struct ath12k_base *ab, dma_addr_t paddr)
 }
 EXPORT_SYMBOL(ath12k_hal_write_reoq_lut_addr);
 
+struct ath12k_base *
+ath12k_hal_srng_get_ab(struct hal_srng *srng, u32 ring_id)
+{
+	struct ath12k_hal *hal;
+
+	hal = container_of(srng - ring_id, struct ath12k_hal, srng_list[0]);
+	return container_of(hal, struct ath12k_base, hal);
+}
+EXPORT_SYMBOL(ath12k_hal_srng_get_ab);
+
 void ath12k_hal_reo_hw_setup(struct ath12k_base *ab)
 {
 	ab->hal.hal_ops->reo_hw_setup(ab);
@@ -930,6 +940,8 @@ int ath12k_hal_srng_setup_idx(struct ath12k_base *ab, enum hal_ring_type type,
 	if (srng->ring_dir == HAL_SRNG_DIR_SRC) {
 		srng->u.src_ring.hp = 0;
 		srng->u.src_ring.cached_tp = 0;
+		srng->u.src_ring.cached_hp = 0;
+		srng->u.src_ring.irq_enabled = true;
 		srng->u.src_ring.reap_hp = srng->ring_size - srng->entry_size;
 		srng->u.src_ring.tp_addr = (void *)(hal->rdp.vaddr + ring_id);
 		srng->u.src_ring.low_threshold = params->low_threshold *

@@ -801,6 +801,10 @@ void ath12k_wifi7_hal_reo_qdesc_setup(struct hal_rx_reo_queue *qdesc,
 
 void ath12k_wifi7_hal_srng_hw_disable(struct ath12k_base *ab,
 				      struct hal_srng *srng);
+void ath12k_wifi7_hal_srng_irq_disable(struct ath12k_base *ab,
+				       struct hal_srng *srng);
+void ath12k_wifi7_hal_srng_irq_enable(struct ath12k_base *ab,
+				      struct hal_srng *srng);
 void ath12k_wifi7_hal_reset_rx_reo_tid_q(void *vaddr,
 					 u32 ba_window_size, u8 tid);
 bool ath12k_wifi7_hal_tx_ppe2tcl_ring_halt_get(struct ath12k_base *ab);

@@ -167,6 +167,9 @@ struct ath12k_link_vif;
 /* Max Number of Non-Tx AP interfaces allowed per radio for MBSSID */
 #define ATH12K_MAX_MBSSID_NONTX_INTERFACES   (ATH12K_MBSSID_MAX_INTERFACES - 1)
 
+#define ATH12K_TCL_BATCHING_ENABLED 0x7
+#define ATH12K_TCL_BATCHING_DISABLED 0
+
 enum ath12k_hw_rate_cck {
 	ATH12K_HW_RATE_CCK_LP_11M = 0,
 	ATH12K_HW_RATE_CCK_LP_5_5M,
@@ -228,6 +231,7 @@ struct ath12k_hw_ring_mask {
 	u8 reo2ppe[ATH12K_EXT_IRQ_NUM_MAX];
 	u8 ppeds_tx_cmpln[ATH12K_EXT_IRQ_NUM_MAX];
 #endif
+	u8 tcl_data[ATH12K_EXT_IRQ_NUM_MAX];
 	u8 umac_dp_reset[ATH12K_EXT_IRQ_NUM_MAX];
 	u8 umcmn_interrupts[ATH12K_EXT_IRQ_NUM_MAX];
 	u8 tx_exception[ATH12K_EXT_IRQ_NUM_MAX];
@@ -410,6 +414,7 @@ struct ath12k_hw_params {
 	 */
 	bool tqm2sw_fw_war;
 	bool hw_csum_enable;
+	u8 tcl_batch_map;
 };
 
 struct ath12k_hw_ops {

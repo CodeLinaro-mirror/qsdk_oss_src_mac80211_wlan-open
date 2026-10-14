@@ -686,11 +686,13 @@ static int ath12k_dp_srng_calculate_msi_group(struct ath12k_base *ab,
 	case HAL_REO_FLUSH:
 		grp_mask = &ab->hw_params->ring_mask->reo_flush[0];
 		break;
+	case HAL_TCL_DATA:
+		grp_mask = &ab->hw_params->ring_mask->tcl_data[0];
+		break;
 	case HAL_REO_DST_MGMT:
 	case HAL_REO_DST_CTDMA:
 	case HAL_REO_EXCEPTION_DS:
 	case HAL_REO_EXCEPTION_MGMT:
-	case HAL_TCL_DATA:
 	case HAL_TCL_CMD:
 	case HAL_REO_CMD:
 	case HAL_SW2WBM_RELEASE:
@@ -710,9 +712,9 @@ static int ath12k_dp_srng_calculate_msi_group(struct ath12k_base *ab,
 	return ath12k_dp_srng_find_ring_in_mask(ring_num, grp_mask);
 }
 
-void ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
-			      struct hal_srng_params *ring_params,
-			      enum hal_ring_type type, int ring_num)
+int ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
+			     struct hal_srng_params *ring_params,
+			     enum hal_ring_type type, int ring_num)
 {
 	int msi_group_number, msi_data_count;
 	u32 msi_data_start, msi_irq_start, addr_lo, addr_hi;
@@ -723,7 +725,7 @@ void ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
 					     &msi_data_count, &msi_data_start,
 					     &msi_irq_start);
 	if (ret)
-		return;
+		return 0;
 
 	msi_group_number = ath12k_dp_srng_calculate_msi_group(ab, type,
 							      ring_num);
@@ -733,7 +735,7 @@ void ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
 			   type, ring_num);
 		ring_params->msi_addr = 0;
 		ring_params->msi_data = 0;
-		return;
+		return 0;
 	}
 
 	if (msi_group_number > msi_data_count) {
@@ -758,6 +760,7 @@ void ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
 	if (ab->hw_params->ds_support && !ath12k_dp_umac_reset_in_progress(ab))
 		ath12k_hif_ppeds_register_interrupts(ab, type, vector, ring_num);
 #endif
+	return vector;
 }
 
 int ath12k_dp_srng_alloc(struct ath12k_base *ab, struct dp_srng *ring,
@@ -810,9 +813,7 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 			enum hal_ring_type type, int ring_num, int mac_id)
 {
 	struct hal_srng_params params = {};
-#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	int vector = 0;
-#endif
 	int ret;
 
 	memset(ring->vaddr_unaligned, 0, ring->size);
@@ -820,7 +821,7 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 	params.ring_base_vaddr = ring->vaddr;
 	params.ring_base_paddr = ring->paddr;
 	params.num_entries = ring->num_entries;
-	ath12k_dp_srng_msi_setup(ab, &params, type, ring_num + mac_id);
+	vector = ath12k_dp_srng_msi_setup(ab, &params, type, ring_num + mac_id);
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	if (ab->hw_params->ds_support && ab->hif.bus == ATH12K_BUS_AHB &&
 	    !ath12k_dp_umac_reset_in_progress(ab))
@@ -889,7 +890,6 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 	case HAL_REO_CMD:
 	case HAL_REO_STATUS:
 	case HAL_RXOLE_FSE_CMD:
-	case HAL_TCL_DATA:
 	case HAL_TCL_CMD:
 	case HAL_TCL_STATUS:
 	case HAL_ASE_CMD_RING:
@@ -913,6 +913,12 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 		params.intr_batch_cntr_thres_entries =
 					HAL_SRNG_INT_BATCH_THRESHOLD_OTHER;
 		params.intr_timer_thres_us = HAL_SRNG_INT_TIMER_THRESHOLD_OTHER;
+		break;
+	case HAL_TCL_DATA:
+		params.intr_batch_cntr_thres_entries =
+				HAL_SRNG_INT_BATCH_THRESHOLD_TCL_DATA;
+		params.intr_timer_thres_us =
+				HAL_SRNG_INT_TIMER_THRESHOLD_TCL_DATA_US;
 		break;
 	case HAL_RXDMA_DIR_BUF:
 		break;
@@ -964,6 +970,30 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 	}
 
 	ring->ring_id = ret;
+
+	/* TCL_DATA IRQ registration */
+	if (type == HAL_TCL_DATA && !ath12k_dp_umac_reset_in_progress(ab)) {
+		struct hal_srng *tcl_ring = &ab->hal.srng_list[ring->ring_id];
+		struct dp_tx_ring *tx_ring = &ab->dp->tx_ring[ring_num];
+
+		if (ab->hw_params->tcl_batch_map & (1 << ring_num)) {
+			int msi_group_number =
+				ath12k_dp_srng_calculate_msi_group(ab, type,
+								   ring_num);
+			tx_ring->batch.enabled = true;
+			tx_ring->batch.batch_value = DP_TX_BATCH_SIZE;
+			ath12k_hif_tcl_data_register_interrupts(ab, vector, ring_num,
+								(void *)tcl_ring);
+			 ath12k_dp_tcl_ext_irq_affinity(ab->dp, ring_num,
+							msi_group_number);
+		} else {
+			struct ath12k_tcl_data_irq_ctx *tcl_ctx =
+						&ab->dp->tcl_data_irq_ctx;
+
+			tx_ring->batch.enabled = false;
+			tcl_ctx->irq[ring_num] = 0;
+		}
+	}
 
 	return 0;
 }

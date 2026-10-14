@@ -1027,6 +1027,40 @@ void ath12k_ahb_ppeds_free_interrupts(struct ath12k_base *ab)
 }
 #endif
 
+static int ath12k_ahb_tcl_data_register_interrupts(struct ath12k_base *ab,
+						   int vector, int ring_num,
+						   void *ctxt)
+{
+	struct ath12k_tcl_data_irq_ctx *tcl_ctx = &ab->dp->tcl_data_irq_ctx;
+	int irq_idx, irq, ret;
+
+	if (ring_num >= ATH12K_TCL_DATA_MAX_RINGS)
+		return -EINVAL;
+
+	irq_idx = host2tcl_input_ring1 - ring_num;
+	irq = platform_get_irq_byname(ab->pdev, irq_name[irq_idx]);
+	if (irq < 0)
+		return irq;
+
+	irq_set_status_flags(irq, IRQ_DISABLE_UNLAZY);
+	snprintf(tcl_ctx->irq_name[ring_num],
+		 sizeof(tcl_ctx->irq_name[ring_num]),
+		 "host2tcl-input-ring_%d", ring_num);
+	ret = devm_request_irq(ab->dev, irq,
+			       tcl_ctx->irq_handler,
+			       IRQF_NO_SUSPEND | IRQF_SHARED,
+			       tcl_ctx->irq_name[ring_num],
+			       ctxt);
+	if (ret) {
+		ath12k_err(ab, "failed to request tcl_data irq %d ring %d: %d\n",
+			   irq, ring_num, ret);
+		return ret;
+	}
+
+	tcl_ctx->irq[ring_num] = irq;
+	return 0;
+}
+
 static int ath12k_ahb_dp_umac_config_irq(struct ath12k_base *ab)
 {
         struct ath12k_dp_umac_reset *umac_reset = &ab->dp_umac_reset;
@@ -1128,6 +1162,8 @@ static struct ath12k_hif_ops ath12k_ahb_hif_ops = {
 	.ppeds_irq_enable = ath12k_ahb_ppeds_irq_enable,
 	.ppeds_irq_disable = ath12k_ahb_ppeds_irq_disable,
 #endif
+	.tcl_data_register_interrupts = ath12k_ahb_tcl_data_register_interrupts,
+	.tcl_data_free_interrupts = ath12k_pcic_tcl_data_free_interrupts,
 	.dp_umac_reset_irq_config = ath12k_ahb_dp_umac_config_irq,
 	.dp_umac_reset_enable_irq = ath12k_ahb_dp_umac_reset_enable_irq,
 	.dp_umac_reset_free_irq = ath12k_ahb_dp_umac_reset_free_irq,
@@ -1159,6 +1195,8 @@ static const struct ath12k_hif_ops ath12k_ahb_hif_ops_qcn6432 = {
 	.ppeds_irq_enable = ath12k_pcic_ppeds_irq_enable,
 	.ppeds_irq_disable = ath12k_pcic_ppeds_irq_disable,
 #endif
+	.tcl_data_register_interrupts = ath12k_pcic_tcl_data_register_interrupts,
+	.tcl_data_free_interrupts = ath12k_pcic_tcl_data_free_interrupts,
 	.dp_umac_intr_line_reset = ath12k_ahb_umac_intr_line_reset,
 	.dp_umac_reset_irq_config = ath12k_ahb_dp_umac_config_irq,
 	.dp_umac_reset_enable_irq = ath12k_ahb_dp_umac_reset_enable_irq,

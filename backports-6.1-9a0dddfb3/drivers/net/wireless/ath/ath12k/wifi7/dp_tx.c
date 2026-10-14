@@ -749,6 +749,7 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 	struct hal_tcl_data_cmd *hal_tcl_desc;
 	u32 len = msdu_info->data_len;
 	u8 qos_tag;
+	unsigned long flags;
 
 	msdu_info->rbm_id = hal->tcl_to_cmp_rbm_map[ring_id].rbm_id;
 	hal_tcl_desc =
@@ -781,6 +782,7 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 						   dp_peer, dp_link_vif->link_id);
 	}
 
+	ath12k_hal_srng_update_hp(tcl_ring);
 	ath12k_dmb();
 
 	/* Update success statistics */
@@ -793,7 +795,36 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 						len, is_mcast, tx_desc);
 	}
 
-	ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(tcl_ring);
+	/*
+	 * Batch HP update: only flush the doorbell to hardware once
+	 * DP_TX_BATCH_SIZE descriptors have been written.  This
+	 * amortises the MMIO write cost across 64 frames.
+	 * Residual packets (< DP_TX_BATCH_SIZE) are flushed either
+	 * by ath12k_wifi8_dp_tx_batch_flush() at the end of the TX burst
+	 * or by the per-ring watchdog timer after
+	 * ATH12K_TX_BATCH_FLUSH_TIMEOUT_MS of inactivity.
+	 */
+	if (tx_ring->batch.enabled && (tx_desc->flags & DP_TX_DESC_FLAG_FAST))
+		tx_ring->batch.pending_count++;
+	else
+		tx_ring->batch.pending_count = tx_ring->batch.batch_value;
+
+	local_irq_save(flags);
+
+	if (tx_ring->batch.pending_count >= tx_ring->batch.batch_value) {
+		/* Full batch: Update HP and stop timer */
+		ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(tcl_ring);
+
+		tx_ring->batch.pending_count = 0;
+
+		/* TODO: Disable SRNG Interrupt timer */
+
+	} else {
+		ath12k_wifi7_hal_srng_irq_enable(dp->ab, tcl_ring);
+	}
+
+	local_irq_restore(flags);
+
 	return 0;
 }
 #else
@@ -819,6 +850,7 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 	struct hal_tcl_data_cmd tcl_desc = {0};
 	u32 len = msdu_info->data_len;
 	u8 qos_tag;
+	unsigned long flags;
 
 	msdu_info->rbm_id = hal->tcl_to_cmp_rbm_map[ring_id].rbm_id;
 	hal_tcl_desc =
@@ -852,6 +884,7 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 	}
 
 	memcpy(hal_tcl_desc, &tcl_desc, sizeof(tcl_desc));
+	ath12k_hal_srng_update_hp(tcl_ring);
 	ath12k_dmb();
 
 	/* Update success statistics */
@@ -864,7 +897,36 @@ int ath12k_wifi7_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 						len, is_mcast, tx_desc);
 	}
 
-	ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(tcl_ring);
+	/*
+	 * Batch HP update: only flush the doorbell to hardware once
+	 * DP_TX_BATCH_SIZE descriptors have been written.  This
+	 * amortises the MMIO write cost across 64 frames.
+	 * Residual packets (< DP_TX_BATCH_SIZE) are flushed either
+	 * by ath12k_wifi8_dp_tx_batch_flush() at the end of the TX burst
+	 * or by the per-ring watchdog timer after
+	 * ATH12K_TX_BATCH_FLUSH_TIMEOUT_MS of inactivity.
+	 */
+	if (tx_ring->batch.enabled && (tx_desc->flags & DP_TX_DESC_FLAG_FAST))
+		tx_ring->batch.pending_count++;
+	else
+		tx_ring->batch.pending_count = tx_ring->batch.batch_value;
+
+	local_irq_save(flags);
+
+	if (tx_ring->batch.pending_count >= tx_ring->batch.batch_value) {
+		/* Full batch: Update HP and stop timer */
+		ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(tcl_ring);
+
+		tx_ring->batch.pending_count = 0;
+
+		/* TODO: Disable SRNG Interrupt timer */
+
+	} else {
+		ath12k_wifi7_hal_srng_irq_enable(dp->ab, tcl_ring);
+	}
+
+	local_irq_restore(flags);
+
 	return 0;
 }
 #endif

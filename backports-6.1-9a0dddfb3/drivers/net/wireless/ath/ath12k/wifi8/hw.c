@@ -328,6 +328,19 @@ static struct ath12k_hw_ring_mask ath12k_wifi8_hw_ring_mask_qcn9625 = {
 		0, 0,
 		ATH12K_TX_RING_MASK_4,
 	},
+
+	.tcl_data = {
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		0, 0, 0, 0,
+		0, 0,
+		ATH12K_TCL_RING_MASK_0,
+		ATH12K_TCL_RING_MASK_1,
+		ATH12K_TCL_RING_MASK_2,
+		0,
+		0, 0, 0,
+	},
+
 	/* Group 4-7, 5th regular RX ring uses group 11 (not roaming ring).
 	 * Regular RX rings are gated by ATH12K_DP_RX_REGULAR_RING_MAX to avoid
 	 * collisions with the roaming ring index.
@@ -662,6 +675,7 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.peer_del_all_support = true,
 		.tqm2sw_fw_war = true,
 		.hw_csum_enable = true,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		/* fw_tqm2sw WAR: enabled only on Trestles V1 (HW1.0).
@@ -805,6 +819,7 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.peer_del_all_support = true,
 		.tqm2sw_fw_war = true,
 		.hw_csum_enable = true,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "qcn9625 hw2.0",
@@ -948,6 +963,7 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.peer_del_all_support = true,
 		.tqm2sw_fw_war = false,
 		.hw_csum_enable = true,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 	{
 		.name = "qcn9589 hw2.0",

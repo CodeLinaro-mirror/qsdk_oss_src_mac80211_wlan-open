@@ -726,6 +726,40 @@ u8 ath12k_wifi7_hal_get_idle_link_rbm(struct ath12k_hal *hal, u8 device_id)
 	}
 }
 
+void ath12k_wifi7_hal_srng_irq_enable(struct ath12k_base *ab,
+				      struct hal_srng *srng)
+{
+	u32 val;
+	u32 reg_base = srng->hwreg_base[HAL_SRNG_REG_GRP_R0];
+
+	if (srng->u.src_ring.irq_enabled)
+		return;
+
+	val = u32_encode_bits(srng->intr_timer_thres_us,
+			      HAL_TCL1_RING_CONSR_INT_SETUP_IX0_INTR_TMR_THOLD);
+
+	val |= u32_encode_bits((srng->intr_batch_cntr_thres_entries * srng->entry_size),
+			       HAL_TCL1_RING_CONSR_INT_SETUP_IX0_BATCH_COUNTER_THOLD);
+
+	ath12k_hif_write32(ab,
+			   reg_base + HAL_TCL1_RING_CONSR_INT_SETUP_IX0_OFFSET(&ab->hal),
+			   val);
+
+	srng->u.src_ring.irq_enabled = true;
+}
+
+void ath12k_wifi7_hal_srng_irq_disable(struct ath12k_base *ab,
+				       struct hal_srng *srng)
+{
+	u32 reg_base = srng->hwreg_base[HAL_SRNG_REG_GRP_R0];
+
+	ath12k_hif_write32(ab,
+			   reg_base + HAL_TCL1_RING_CONSR_INT_SETUP_IX0_OFFSET(&ab->hal),
+			   0);
+
+	srng->u.src_ring.irq_enabled = false;
+}
+
 void ath12k_wifi7_hal_srng_hw_disable(struct ath12k_base *ab,
 				      struct hal_srng *srng)
 {
