@@ -297,18 +297,17 @@ enum ath12k_dp_mon_tx_dma_length {
  * special packet capture (ATH12K_EXT_MON_PKT_CAP) is requested.
  *
  * @ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER: peer scoping is delegated to the
- *   HW/FW peer-filter table (fpmo only). The host still checks selfgen
+ *   HW/FW peer-filter table. The host still checks selfgen
  *   and leaked frames through its own peer_list.
  * @ATH12K_DP_TX_EXT_MON_ALL_PEER_FILTER: blanket capture; every peer is
  *   accepted and only the frame-type subtype filter (fp) is applied.
  * @ATH12K_DP_TX_EXT_MON_SW_PEER_FILTER: peer scoping is enforced entirely
- *   in software via peer_list (fp and fpmo both set).
- *   A matching peer passes unconditionally (return 0);
- *   non-matching peers proceed to the fp type check.
+ *   in software via peer_list.
+ *   A matching peer proceed to fpmo subtype check;
+ *   non-matching peers proceed to the fp subtype check.
  * @ATH12K_DP_TX_EXT_MON_SPC_PEER_FILTER: special packet capture mode
  *   (monitor_flags == ATH12K_EXT_MON_PKT_CAP). HW peer-filter
- *   programming is enabled. A matching peer passes unconditionally (return 0);
- *   a non-matching peer is passed to the frame-type filter (fp).
+ *   programming is enabled.
  * @ATH12K_DP_TX_EXT_MON_PEER_FILTER_MAX: sentinel / array-size guard.
  */
 enum ath12k_dp_tx_ext_mon_peer_filter {
