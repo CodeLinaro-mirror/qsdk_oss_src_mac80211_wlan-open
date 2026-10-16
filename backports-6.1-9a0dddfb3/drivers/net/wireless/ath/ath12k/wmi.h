@@ -3647,7 +3647,7 @@ struct ath12k_wmi_soc_hal_reg_caps_params {
 
 #define WMI_MAX_UHRCAP_MAC_SIZE  4
 #define WMI_MAX_UHRCAP_PHY_SIZE  8
-#define WMI_MAX_UHRCAP_DBE_SIZE  2
+#define WMI_MAX_UHRCAP_DBE_SIZE  3
 
 /* Used for EHT MCS-NSS array. Data at each array index follows the format given
  * in IEEE P802.11be/D2.0, May 20229.4.2.313.4.
@@ -5982,12 +5982,27 @@ struct ath12k_wmi_smd_roam_config_arg {
 	struct ath12k_wmi_smd_roam_tid_ba_info peer_tid_info[WMI_SMD_NUM_TIDS];
 };
 
+/* Firmware-defined device ID enum for WMI peer assoc peer_device_id field.
+ * Values are sequential ordinals — NOT raw PCI device IDs.
+ * Must stay in sync with WMI_DEVICE_ID in firmware.
+ */
+enum ath12k_wmi_device_id {
+	ATH12K_WMI_DEVICE_ID_UNKNOWN, /* WMI_DEVICE_ID_0000 */
+	ATH12K_WMI_DEVICE_ID_QCN9274, /* WMI_DEVICE_ID_9224 — Waikiki  (PCI 0x1109) */
+	ATH12K_WMI_DEVICE_ID_QCN9625, /* WMI_DEVICE_ID_9625 — Trestles (PCI 0x1113) */
+	ATH12K_WMI_DEVICE_ID_QCN9589, /* WMI_DEVICE_ID_9589 — Rimini   (PCI 0x1114) */
+	ATH12K_WMI_DEVICE_ID_IPQ5332, /* WMI_DEVICE_ID_5332 — Miami */
+	ATH12K_WMI_DEVICE_ID_IPQ5424, /* WMI_DEVICE_ID_5424 — Marina */
+	ATH12K_WMI_DEVICE_ID_IPQ2072, /* WMI_DEVICE_ID_2072 — Cologne */
+};
+
 struct ath12k_wmi_peer_assoc_arg {
 	u32 vdev_id;
 	u32 peer_new_assoc;
 	u32 peer_associd;
 	u32 peer_flags;
 	bool qcn_node;
+	enum ath12k_wmi_device_id board_id;
 	u32 peer_caps;
 	u32 peer_listen_intval;
 	u32 peer_ht_caps;
@@ -6243,6 +6258,10 @@ struct wmi_peer_assoc_complete_cmd {
 	__le32 sam_peer_id;
 	__le32 peer_uhr_cap_mac[WMI_MAX_UHRCAP_MAC_SIZE];
 	__le32 peer_uhr_cap_phy[WMI_MAX_UHRCAP_PHY_SIZE];
+	__le32 peer_uhr_ops;
+	struct ath12k_wmi_ppe_threshold_params peer_uhr_ppet;
+	__le32 peer_uhr_cap_dbe[WMI_MAX_UHRCAP_DBE_SIZE];
+	__le32 peer_device_id; /* enum ath12k_wmi_device_id; 0 = unknown */
 } __packed;
 
 struct wmi_stop_scan_cmd {

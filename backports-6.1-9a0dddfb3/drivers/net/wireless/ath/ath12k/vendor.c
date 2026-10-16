@@ -68,6 +68,7 @@ ath12k_wifi_config_policy[QCA_WLAN_VENDOR_ATTR_CONFIG_MAX + 1] = {
 	[QCA_WLAN_VENDOR_ATTR_CONFIG_HE_CAP_INFO_INTERNAL] = { .type = NLA_U32 },
 	[QCA_WLAN_VENDOR_ATTR_CONFIG_QCN_NODE] = { .type = NLA_U8 },
 	[QCA_WLAN_VENDOR_ATTR_CONFIG_PEER_MAC] = { .type = NLA_BINARY, .len = ETH_ALEN },
+	[QCA_WLAN_VENDOR_ATTR_CONFIG_QCN_BOARD_ID] = { .type = NLA_U16 },
 };
 
 static const struct nla_policy
