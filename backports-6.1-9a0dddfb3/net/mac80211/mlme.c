@@ -6310,6 +6310,7 @@ static bool ieee80211_assoc_config_link(struct ieee80211_link_data *link,
 	link_sta->pub->qcn_node = elems->elems_extn.qcn_node;
 	link_sta->pub->vht_mcs10_11_supp =
 			elems->elems_extn.vht_mcs10_11_supp;
+	link_sta->pub->qcn_board_id = elems->elems_extn.board_id;
 #endif /* CPTCFG_QCN_EXTN */
 
 	if (elems->he_operation &&
