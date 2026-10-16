@@ -57,6 +57,7 @@
 #ifdef CPTCFG_EXT_IPA_OFFLOAD
 #include "qcn_extns/ipa/dp_ipa.h"
 #endif
+#include "pci.h"
 #endif /* CPTCFG_QCN_EXTN */
 #include "mgmt_rx.h"
 #include "ranging.h"
@@ -6430,6 +6431,28 @@ static void ath12k_mac_peer_assoc_h_mlo_smd(struct ath12k *ar,
 			 ml->ml_peer_id, ml->peer_id_valid);
 }
 
+#ifdef CPTCFG_QCN_EXTN
+static enum ath12k_wmi_device_id
+ath12k_wmi_map_board_id(u16 pci_id)
+{
+	static const struct {
+		u16 pci_id;
+		enum ath12k_wmi_device_id wmi_id;
+	} map[] = {
+		{ QCN9274_DEVICE_ID, ATH12K_WMI_DEVICE_ID_QCN9274 },
+		{ QCN9625_DEVICE_ID, ATH12K_WMI_DEVICE_ID_QCN9625 },
+		{ QCN9589_DEVICE_ID, ATH12K_WMI_DEVICE_ID_QCN9589 },
+	};
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(map); i++) {
+		if (pci_id == map[i].pci_id)
+			return map[i].wmi_id;
+	}
+	return ATH12K_WMI_DEVICE_ID_UNKNOWN;
+}
+#endif /* CPTCFG_QCN_EXTN */
+
 void ath12k_mac_peer_assoc_prepare_smd(struct ath12k *ar,
 					  struct ath12k_link_vif *arvif,
 					  struct ath12k_link_sta *arsta,
@@ -6457,6 +6480,8 @@ void ath12k_mac_peer_assoc_prepare_smd(struct ath12k *ar,
 	ath12k_peer_assoc_h_he(ar, arvif, arsta, arg, link_sta);
 #ifdef CPTCFG_QCN_EXTN
 	arg->qcn_node = link_sta->qcn_node || arsta->arsta_extn.qcn_node;
+	arg->board_id = ath12k_wmi_map_board_id(link_sta->qcn_board_id ?:
+						arsta->arsta_extn.board_id);
 	ath12k_peer_assoc_h_he_mcs_12_13_extn(ar, arg, link_sta);
 #endif /* CPTCFG_QCN_EXTN */
 	ath12k_peer_assoc_h_he_6ghz(ar, arvif, arsta, arg, link_sta);
@@ -6521,6 +6546,8 @@ void ath12k_peer_assoc_prepare(struct ath12k *ar,
 	ath12k_peer_assoc_h_he(ar, arvif, arsta, arg, link_sta);
 #ifdef CPTCFG_QCN_EXTN
 	arg->qcn_node = link_sta->qcn_node || arsta->arsta_extn.qcn_node;
+	arg->board_id = ath12k_wmi_map_board_id(link_sta->qcn_board_id ?:
+						arsta->arsta_extn.board_id);
 	ath12k_peer_assoc_h_he_mcs_12_13_extn(ar, arg, link_sta);
 #endif /* CPTCFG_QCN_EXTN */
 	ath12k_peer_assoc_h_he_6ghz(ar, arvif, arsta, arg, link_sta);

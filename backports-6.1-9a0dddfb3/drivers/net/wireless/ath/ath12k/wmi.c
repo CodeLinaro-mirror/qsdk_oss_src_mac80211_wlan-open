@@ -5087,6 +5087,9 @@ int ath12k_wmi_send_peer_assoc_cmd(struct ath12k *ar,
 	memcpy_and_pad(cmd->peer_uhr_cap_phy, sizeof(cmd->peer_uhr_cap_phy),
 		       arg->peer_uhr_cap_phy, sizeof(arg->peer_uhr_cap_phy),
 		       0);
+#ifdef CPTCFG_QCN_EXTN
+	cmd->peer_device_id = cpu_to_le32(arg->board_id);
+#endif /* CPTCFG_QCN_EXTN */
 
 	/* Update peer legacy rate information */
 	ptr += sizeof(*cmd);
