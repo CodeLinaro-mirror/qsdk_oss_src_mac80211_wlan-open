@@ -11386,6 +11386,38 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 				return ret;
 			}
 			break;
+		case ACFG_PARAM_RADIO_RTT_RESPONDER_ROLE:
+		{
+			struct ath12k_vif *ahvif = ath12k_get_ahvif_from_wdev(wdev);
+
+			if (!ahvif)
+				return -EINVAL;
+
+			/* Validate: responder role is a 3-bit bitmask (0-7). */
+			if (wifi_params.value & ~ATH12K_RTT_RESPONDER_ROLE_MASK) {
+				ath12k_err(NULL,
+					   "invalid RTT responder role 0x%x (scan radio): must be 0-7\n",
+					   wifi_params.value);
+				return -EINVAL;
+			}
+
+			/* Skip if already set to the same value. */
+			if (ahvif->deflink.rtt_ctx.rtt_responder_role ==
+			    wifi_params.value) {
+				ath12k_info(NULL,
+					    "RTT responder role 0x%x already set (scan radio), skip\n",
+					    wifi_params.value);
+				break;
+			}
+			ret = ath12k_vendor_set_rtt_responder_role(wdev, &wifi_params);
+			if (ret) {
+				ath12k_info(NULL,
+					    "failed to set RTT responder role (scan radio): %d\n",
+					    ret);
+				return ret;
+			}
+			break;
+		}
 		case QCA_NL80211_VENDOR_PARAM_EXT_RATE_LINK_FLUSH: {
 			return ath12k_vendor_ext_rate_link_flush
 				(wiphy, wifi_params.radio_idx);
@@ -11774,6 +11806,14 @@ static int ath12k_vendor_get_wifi_config_handler(struct wiphy *wiphy,
 			}
 #endif /* CPTCFG_QCN_EXTN */
 			break;
+		case ACFG_PARAM_RADIO_RTT_RESPONDER_ROLE: {
+			struct ath12k_vif *ahvif = ath12k_get_ahvif_from_wdev(wdev);
+
+			if (!ahvif)
+				return -EINVAL;
+			value = ahvif->deflink.rtt_ctx.rtt_responder_role;
+			break;
+		}
 		case QCA_NL80211_VENDOR_PARAM_EXT_RATE_LINK_FLUSH: {
 			hw = wiphy_to_ieee80211_hw(wiphy);
 			ah = hw->priv;
