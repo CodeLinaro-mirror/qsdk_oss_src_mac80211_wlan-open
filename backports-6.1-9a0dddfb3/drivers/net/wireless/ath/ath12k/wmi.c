@@ -9129,7 +9129,7 @@ static void ath12k_wmi_pdev_dma_ring_buf_release_event(struct ath12k_base *ab,
 	param.meta_data = arg.meta_data;
 	param.num_meta = arg.num_meta;
 
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL,
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
 		   "dma ring buf release: pdev_id=%u module_id=%u num_buf=%u num_meta=%u\n",
 		   le32_to_cpu(param.fixed.pdev_id),
 		   le32_to_cpu(param.fixed.module_id),
@@ -19161,8 +19161,10 @@ ath12k_wmi_pdev_sscan_fw_param_event(struct ath12k_base *ab,
 	int ret;
 	u8 pdev_idx;
 
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL, "sscan fw param skb: len=%u\n", skb->len);
-	if (ath12k_debug_mask & ATH12K_DBG_SPECTRAL)
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
+			 "sscan fw param skb: len=%u\n", skb->len);
+	if ((ath12k_debug_mask & ATH12K_DBG_SPECTRAL) &&
+	    ath12k_debug_mask_level >= ATH12K_DBG_L3)
 		print_hex_dump(KERN_DEBUG, "skb->data: ", DUMP_PREFIX_OFFSET, 16, 1,
 			       skb->data, skb->len, false);
 
