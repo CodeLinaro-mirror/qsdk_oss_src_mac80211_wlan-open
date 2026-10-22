@@ -4196,6 +4196,7 @@ enum hrtimer_restart ieee80211_dfs_cac_timeout(struct hrtimer *timer)
 		container_of(timer, struct ieee80211_chanctx,
 			     dfs_cac_timer);
 
+	WRITE_ONCE(ctx->dfs_cac_completion_pending, true);
 	wiphy_work_queue(ctx->local->hw.wiphy, &ctx->dfs_cac_timer_work);
 
 	return HRTIMER_NORESTART;
@@ -4274,6 +4275,7 @@ void ieee80211_dfs_cac_timer_work(struct wiphy *wiphy, struct wiphy_work *work)
 	struct cfg80211_chan_def chandef;
 	struct ieee80211_sub_if_data *sdata;
 	bool wiphy_event = false;
+	bool bootup_cac = false;
 
 	lockdep_assert_wiphy(local->hw.wiphy);
 
@@ -4287,12 +4289,19 @@ void ieee80211_dfs_cac_timer_work(struct wiphy *wiphy, struct wiphy_work *work)
 			cac_link = link;
 	}
 
-	if (!cac_link)
+	if (!cac_link) {
+		ieee80211_dfs_cac_clear_state(ctx);
 		return;
+	}
 
 	link = cac_link;
 	sdata = link->sdata;
 	chandef = link->conf->chanreq.oper;
+
+#ifdef CPTCFG_QCN_EXTN
+	bootup_cac = cfg80211_support_bootup_cac(local->hw.wiphy,
+						 ctx->conf.radio_idx);
+#endif /* CPTCFG_QCN_EXTN */
 
 	if (sdata->wdev.links[link->link_id].cac_started) {
 		if (sdata->vif.type == NL80211_IFTYPE_STATION &&
@@ -4301,11 +4310,12 @@ void ieee80211_dfs_cac_timer_work(struct wiphy *wiphy, struct wiphy_work *work)
 			goto send_event;
 		}
 		if (!link->conf->deferred_up) {
-#ifdef CPTCFG_QCN_EXTN
-			if (!cfg80211_support_bootup_cac(local->hw.wiphy,
-							 ctx->conf.radio_idx))
-#endif /* CPTCFG_QCN_EXTN */
+			if (!bootup_cac) {
+				/* Releasing the last link can free the chanctx. */
+				ieee80211_dfs_cac_clear_state(ctx);
 				ieee80211_link_release_channel(link);
+				ctx = NULL;
+			}
 		} else {
 			ieee80211_dfs_cac_handle_deferred_up_links(link);
 		}
@@ -4321,10 +4331,12 @@ send_event:
 	}
 
 #ifdef CPTCFG_QCN_EXTN
-	if (!link->conf->deferred_up &&
-	    cfg80211_support_bootup_cac(local->hw.wiphy, ctx->conf.radio_idx))
+	if (ctx && !link->conf->deferred_up && bootup_cac)
 		ieee80211_bootup_cac_mesh_vdev_up_extn(ctx);
 #endif /* CPTCFG_QCN_EXTN */
+
+	if (ctx)
+		ieee80211_dfs_cac_clear_state(ctx);
 }
 
 static bool
