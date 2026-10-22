@@ -1204,10 +1204,22 @@ struct ieee80211_chanctx {
 	 */
 	struct hrtimer dfs_cac_timer;
 	struct wiphy_work dfs_cac_timer_work;
+	bool dfs_cac_completion_pending;
+	/* Canonical timing copied to links sharing this CAC. */
+	unsigned long dfs_cac_start_time;
+	unsigned int dfs_cac_time_ms;
 
 	/* MUST be last - ends in a flexible-array member. */
 	struct ieee80211_chanctx_conf conf;
 };
+
+static inline void
+ieee80211_dfs_cac_clear_state(struct ieee80211_chanctx *ctx)
+{
+	WRITE_ONCE(ctx->dfs_cac_completion_pending, false);
+	ctx->dfs_cac_start_time = 0;
+	ctx->dfs_cac_time_ms = 0;
+}
 
 struct mac80211_qos_map {
 	struct cfg80211_qos_map qos_map;

@@ -2331,6 +2331,7 @@ void ieee80211_handle_cac_stop(struct wiphy *wiphy,
 	 */
 	hrtimer_cancel(&ctx->dfs_cac_timer);
 	wiphy_work_cancel(wiphy, &ctx->dfs_cac_timer_work);
+	ieee80211_dfs_cac_clear_state(ctx);
 
 	cfg80211_cac_event(sdata->dev, &chandef, NL80211_RADAR_CAC_ABORTED,
 			   GFP_KERNEL, link->link_id);
@@ -4742,6 +4743,9 @@ static int ieee80211_start_radar_detection(struct wiphy *wiphy,
 		return -EINVAL;
 	}
 
+	ctx->dfs_cac_start_time = jiffies;
+	ctx->dfs_cac_time_ms = cac_time_ms;
+	WRITE_ONCE(ctx->dfs_cac_completion_pending, false);
 	hrtimer_start(&ctx->dfs_cac_timer, ktime, HRTIMER_MODE_REL);
 
 	return 0;
@@ -4767,6 +4771,7 @@ static void ieee80211_end_cac(struct wiphy *wiphy,
 
 	hrtimer_cancel(&ctx->dfs_cac_timer);
 	wiphy_work_cancel(wiphy, &ctx->dfs_cac_timer_work);
+	ieee80211_dfs_cac_clear_state(ctx);
 
 	list_for_each_entry(tmp_link, &ctx->assigned_links,
 			    assigned_chanctx_list)
