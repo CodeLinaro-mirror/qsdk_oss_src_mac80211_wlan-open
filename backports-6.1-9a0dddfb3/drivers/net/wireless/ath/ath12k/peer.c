@@ -416,6 +416,19 @@ int ath12k_peer_del_tracker_wait(struct ath12k_pdev *pdev, const u8 *addr,
 	return 0;
 }
 
+/* Count of peers whose delete command has been sent to FW but whose
+ * delete response has not yet been received. FW has not freed these
+ * peer entries yet, so they must still be counted against the peer
+ * resource limit.
+ */
+int ath12k_peer_del_tracker_pending_count(struct ath12k_pdev *pdev)
+{
+	if (!pdev->peer_del_tracker)
+		return 0;
+
+	return atomic_read(&pdev->peer_del_tracker_entries);
+}
+
 /* Clear all peers for a specific vdev from deletion tracker */
 int ath12k_peer_del_tracker_clear_vdev(struct ath12k_pdev *pdev, u32 vdev_id)
 {
@@ -803,7 +816,8 @@ int ath12k_peer_delete(struct ath12k *ar, struct ath12k_link_vif *arvif, u8 *add
 	if (ret && ret != -EHOSTDOWN)
 		return ret;
 
-	ar->num_peers--;
+	if (!skip_peer_del)
+		ar->num_peers--;
 
 	if (sta && sta->mapc && ar->num_mapc_peers > 0)
 		ar->num_mapc_peers--;
@@ -896,7 +910,7 @@ int ath12k_peer_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 	struct ath12k_hw_group *ag = ar->ab->ag;
 	u8 link_id = arvif->link_id;
 	struct ath12k_sta *ahsta = NULL;
-	int ret;
+	int ret, pending_deletes;
 	u32 mlo_hw_link_id_bitmap = 0, peer_delete_send_mlo_hw_bitmap = 0;
 	struct ath12k_peer_map_pending_event *map_event = &ar->peer_map_event;
 
@@ -915,10 +929,18 @@ int ath12k_peer_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 			return ret;
 	}
 
-	if (ar->num_peers >= (ar->max_num_peers - 1)) {
+	/* Peers whose delete command was sent but whose delete response from
+	 * FW is still pending have not yet been freed in FW, so they must
+	 * still be counted against the peer resource limit. Otherwise a new
+	 * peer create can race ahead of an in-flight delete and overflow the
+	 * FW peer table.
+	 */
+	pending_deletes = ath12k_peer_del_tracker_pending_count(ar->pdev);
+	if (ar->num_peers + pending_deletes >= (ar->max_num_peers - 1)) {
 		ath12k_warn(ar->ab,
-			    "[vdev_id : %u radio_idx : %u] failed to create peer due to insufficient peer entry resource in firmware\n",
-			     arg->vdev_id, ar->radio_idx);
+			    "[vdev_id : %u radio_idx : %u] failed to create peer due to insufficient peer entry resource in firmware (num_peers %d pending_deletes %d max %d)\n",
+			     arg->vdev_id, ar->radio_idx, ar->num_peers,
+			     pending_deletes, ar->max_num_peers);
 		return -ENOBUFS;
 	}
 
@@ -1242,16 +1264,10 @@ int ath12k_peer_mlo_link_peers_delete(struct ath12k_vif *ahvif,
 							ar->pdev->hw_link_id);
 		}
 
-		ar->num_peers--;
-
-		/*
-		 * arvif::num_peers will be decremented during vdev stop
-		 * after sending peer delete all WMI cmd.
-		 * Skip for now when peer_del_all_enable is set.
-		 */
 		if (ml_peer_del_all && arvif->peer_del_all_enable)
 			continue;
 
+		ar->num_peers--;
 		if (ahsta->peer_delete_cmd_sent_bitmap & BIT(link_id))
 			arvif->num_peers--;
 	}

@@ -2840,16 +2840,12 @@ int ath12k_wmi_send_peer_create_cmd(struct ath12k *ar,
 
 	ptr += sizeof(*ml_param);
 
-	ath12k_dbg_level(ar->ab, ATH12K_DBG_PEER | ATH12K_DBG_MLME, ATH12K_DBG_L1,
-			 "[radio_idx : %u] WMI peer create vdev_id %d peer_addr %pM ml_flags 0x%x num_peer:%d bridge peer %d\n",
+	ath12k_dbg_level(ar->ab, ATH12K_DBG_PEER | ATH12K_DBG_MLME, ATH12K_DBG_L0,
+			 "[radio_idx : %u] WMI peer create vdev_id %d peer_addr %pM ml_flags 0x%x num_peer:%d bridge peer %d flags:%d peer_id:%d sta_id:%d\n",
 			 ar->radio_idx,
 			 arg->vdev_id, arg->peer_addr, ml_param->flags,
-			 ar->num_peers, arg->mlo_bridge_peer);
-
-	ath12k_dbg_level(ar->ab, ATH12K_DBG_PEER | ATH12K_DBG_MLME, ATH12K_DBG_L1,
-			 "[vdev_id : %u radio_idx : %u] WMI peer create peer_addr:%pM flags:%d peer_id:%d sta_id:%d\n",
-			 arg->vdev_id, ar->radio_idx,
-			 arg->peer_addr, cmd->flags, arg->peer_id, arg->sta_id);
+			 ar->num_peers, arg->mlo_bridge_peer, cmd->flags,
+			 arg->peer_id, arg->sta_id);
 
 	ret = ath12k_wmi_cmd_send(wmi, skb, WMI_PEER_CREATE_CMDID);
 	if (ret) {
@@ -13190,7 +13186,7 @@ static void ath12k_peer_delete_resp_event(struct ath12k_base *ab, struct sk_buff
 
 	rcu_read_unlock();
 
-	ath12k_dbg_level(ab, ATH12K_DBG_PEER | ATH12K_DBG_MLME, ATH12K_DBG_L1,
+	ath12k_dbg_level(ab, ATH12K_DBG_PEER | ATH12K_DBG_MLME, ATH12K_DBG_L0,
 			 "peer delete resp for vdev id %d addr %pM\n",
 			 peer_del_resp.vdev_id, peer_del_resp.peer_macaddr.addr);
 
@@ -19065,7 +19061,7 @@ static void ath12k_wmi_peer_create_conf_event(struct ath12k_base *ab,
 	complete(&ar->peer_create_conf);
 	rcu_read_unlock();
 
-	ath12k_dbg_level(ab, ATH12K_DBG_WMI | ATH12K_DBG_MLME, ATH12K_DBG_L1,
+	ath12k_dbg_level(ab, ATH12K_DBG_WMI | ATH12K_DBG_MLME, ATH12K_DBG_L0,
 			 "Peer create conf event for %pM status %d",
 			 arg.mac_addr, arg.status);
 }
