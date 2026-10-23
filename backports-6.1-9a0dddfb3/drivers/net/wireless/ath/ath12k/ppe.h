@@ -155,6 +155,7 @@ struct ath12k_ppeds_arch_ops {
 						   const struct ath12k_srng_dump_filter
 						   *filter,
 						   char *buf, int size);
+	int (*ath12k_ppeds_fw_recovery_notifier)(struct ath12k_base *ab);
 };
 
 struct ath12k_ppeds_napi {
