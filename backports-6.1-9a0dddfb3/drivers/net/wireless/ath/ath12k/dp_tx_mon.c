@@ -3273,9 +3273,6 @@ int ath12k_dp_mon_tx_ext_mon_deliver(struct ath12k_pdev_dp *dp_pdev,
 	bool need_rtap;
 	int ret;
 
-	if (!ieee80211_ext_mon_tx_notifier_has_listeners_extn())
-		return NOTIFY_DONE;
-
 	if (unlikely(!dp_mon_pdev || !dp_mon_pdev->dp_pdev_tx_mon))
 		return NOTIFY_DONE;
 
@@ -3296,6 +3293,9 @@ int ath12k_dp_mon_tx_ext_mon_deliver(struct ath12k_pdev_dp *dp_pdev,
 	 */
 	if (need_rtap)
 		return NOTIFY_DONE;
+
+	if (!ieee80211_ext_mon_tx_notifier_has_listeners_extn())
+		return NOTIFY_OK;
 
 	event.hw = ath12k_dp_pdev_to_hw(dp_pdev);
 	event.mpdu = mpdu;
