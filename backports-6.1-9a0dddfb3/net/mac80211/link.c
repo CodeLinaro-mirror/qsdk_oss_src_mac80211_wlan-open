@@ -266,7 +266,7 @@ static void ieee80211_tear_down_links(struct ieee80211_sub_if_data *sdata,
 		ieee80211_link_stop(link);
 	}
 
-	synchronize_rcu();
+	synchronize_net();
 
 	ieee80211_free_key_list(sdata->local, &keys);
 }
