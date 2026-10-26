@@ -3149,6 +3149,7 @@ struct ath12k_hw_group {
 	 */
 	struct ath12k_hw *ah[ATH12K_GROUP_MAX_RADIO];
 	u8 num_hw;
+	u8 num_hw_in_recovery;
 	bool mlo_capable;
 	struct device_node *wsi_node[ATH12K_MAX_SOCS];
 	struct ath12k_mlo_memory mlo_mem;
@@ -4324,5 +4325,6 @@ int ath12k_core_wsi_mlo_teardown_umac_reset(struct ath12k_base *ab);
 void ath12k_core_send_fw_hang_cmd(struct ath12k_base *ab, unsigned int value);
 void ath12k_recovery_skip_partner_dump_collection(struct ath12k_base *ab);
 bool ath12k_core_bridge_link_allowed(struct ath12k_base *ab);
-
+void ath12k_core_per_hw_clear_recovery_flags(struct ath12k_hw *ah);
+void ath12k_core_per_grp_clear_recovery_flags(struct ath12k_base *ab);
 #endif /* _CORE_H_ */

@@ -29379,9 +29379,9 @@ ath12k_mac_reconfig_complete(struct ieee80211_hw *hw,
 	struct ath12k_hw_group *ag = ah->ag;
 	struct ath12k *ar = NULL;
 	struct ath12k_base *ab = NULL;
-        struct ath12k_vif *ahvif;
-        struct ath12k_link_vif *arvif;
-        int recovery_count, i;
+	struct ath12k_vif *ahvif;
+	struct ath12k_link_vif *arvif;
+	int i;
 
 	lockdep_assert_wiphy(hw->wiphy);
 
@@ -29419,43 +29419,6 @@ ath12k_mac_reconfig_complete(struct ieee80211_hw *hw,
 		ath12k_warn(ar->ab, "pdev %d successfully recovered\n",
 			    ar->pdev->pdev_id);
 
-		if (ar->ab->hw_params->current_cc_support &&
-		    ar->alpha2[0] != 0 && ar->alpha2[1] != 0) {
-			struct wmi_set_current_country_arg arg = {};
-
-			memcpy(&arg.alpha2, ar->alpha2, 2);
-			ath12k_wmi_send_set_current_country_cmd(ar, &arg);
-		}
-
-		if (ar->mgmt_tx_retry_limit)
-			ath12k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_MGMT_RETRY_LIMIT,
-						  ar->mgmt_tx_retry_limit,
-						  ar->pdev->pdev_id);
-
-
-		recovery_count = atomic_inc_return(&ab->recovery_count);
-
-		ath12k_dbg(ab, ATH12K_DBG_BOOT, "recovery count %d\n",
-			   recovery_count);
-
-		/* When there are multiple radios in an SOC,
-		 * the recovery has to be done for each radio
-		 */
-		if (recovery_count == ab->num_radios) {
-			atomic_dec(&ab->reset_count);
-			complete(&ab->reset_complete);
-			ab->is_reset = false;
-			atomic_set(&ab->fail_cont_count, 0);
-			clear_bit(ATH12K_FLAG_RECOVERY, &ar->ab->dev_flags);
-			clear_bit(ATH12K_FLAG_RECOVERY_Q6_BCR, &ar->ab->dev_flags);
-			ab->umcmn_fatal_received = false;
-			spin_lock_bh(&ar->ab->base_lock);
-			ar->ab->stats.last_recovery_time =
-				jiffies_to_msecs(jiffies -
-						ar->ab->recovery_start_time);
-			spin_unlock_bh(&ar->ab->base_lock);
-			ath12k_dbg(ab, ATH12K_DBG_BOOT, "reset success\n");
-		}
 		if (ab->ag->recovery_mode == ATH12K_MLO_RECOVERY_MODE0) {
 			list_for_each_entry(arvif, &ar->arvifs, list) {
 				ahvif = arvif->ahvif;
@@ -29476,7 +29439,6 @@ ath12k_mac_reconfig_complete(struct ieee80211_hw *hw,
 					ieee80211_hw_restart_disconnect(ahvif->vif);
 
 					ath12k_dbg(ab, ATH12K_DBG_BOOT, "restart disconnect\n");
-
 #ifdef CPTCFG_QCN_EXTN
 					if (ahvif->vif->diagnostic_sta)
 						ath12k_mac_notify_diagnostic_sta_pdev_restart(ar,
@@ -29487,63 +29449,16 @@ ath12k_mac_reconfig_complete(struct ieee80211_hw *hw,
 		}
 
 		ath12k_erp_handle_ssr(ar);
-		/* Send vendor event to notify userspace about fw recovery completion */
-#ifdef CPTCFG_QCN_EXTN
-		ath12k_vendor_send_radio_event(ar,
-				QCA_NL80211_VENDOR_FW_RECOVERY_EVENT_RECOVERY_DONE);
-#endif /* CPTCFG_QCN_EXTN */
-
-		/* Re-apply RTT responder role after FW recovery */
-		ath12k_rtt_reconfig_responder_role(ar);
-		/* Re-apply RTT initiator role after FW recovery */
-		ath12k_rtt_reconfig_initiator_role(ar);
-
-#ifdef CPTCFG_QCN_EXTN
-		/* Re-config extn parameters after recovery */
-		ath12k_extn_reconfig_extn_params(ar);
-#endif
-
-		/* GreenAP: FW comes up with no GreenAP state after SSR. The host
-		 * ap_ps_state may be stale ON (never reset during halt), which
-		 * causes the ap_ps_state == state guard in recalc to skip the WMI
-		 * send. Reset it to OFF first so recalc re-evaluates from scratch
-		 * and re-programs FW to match the restored host configuration.
-		 */
-		if (ar->ap_ps_enabled) {
-			ar->ap_ps_state = ATH12K_AP_PS_STATE_OFF;
-			ath12k_mac_ap_ps_recalc(ar);
-		}
 	}
 
-	ath12k_reconfig_qos_profiles(ab);
-	clear_bit(ATH12K_GROUP_FLAG_RECOVERY, &ar->ab->ag->flags);
-	atomic_set(&ar->ab->ag->accept_cmd, 1);
+	ag->num_hw_in_recovery--;
 
-	/* Send WMI_FW_HANG_CMD to FW after target has started. This is to
-	 * update the target's SSR recovery mode after it has recovered.
-	 */
-	ath12k_core_send_fw_hang_cmd(ab, ab->fw_recovery_support);
+	ath12k_core_per_hw_clear_recovery_flags(ah);
 
-	ath12k_info(NULL, "HW group recovery flag cleared ag dev_flags:0x%lx\n",
-		    ar->ab->ag->flags);
-
-	if (ar->commitatf) {
-		if (ath12k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_ATF_DYNAMIC_ENABLE,
-					      ar->commitatf, ar->pdev->pdev_id)) {
-			ath12k_warn(ar->ab, "ATF: failed to enable ATF\n");
-		} else {
-			ar->commitatf = false;
-		}
-	}
-
-	if (ar->atf_strict_scheduling) {
-		if (ath12k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_ATF_STRICT_SCH,
-					      ar->atf_strict_scheduling,
-					      ar->pdev->pdev_id)) {
-			ath12k_warn(ar->ab, "ATF: failed to enable strict scheduling\n");
-		} else {
-			ar->atf_strict_scheduling = false;
-		}
+	if (ag->num_hw_in_recovery == 0) {
+		ath12k_core_per_grp_clear_recovery_flags(ab);
+		ath12k_info(NULL, "HW group recovery flag cleared ag dev_flags:0x%lx\n",
+			    ag->flags);
 	}
 
 	if (ath12k_erp_get_sm_state() == ATH12K_ERP_ENTER_COMPLETE)
