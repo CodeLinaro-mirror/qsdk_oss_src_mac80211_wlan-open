@@ -1492,11 +1492,26 @@ ath12k_dp_peer_qos_get(struct ath12k_dp *dp,
 	return qos;
 }
 
+static void
+ath12k_dp_qos_link_stats_hist_init(struct ath12k_dp_link_peer_qos_stats *stats,
+				   u8 lat_hist_type)
+{
+	u8 tid, q;
+
+	for (tid = 0; tid < QOS_TID_MAX; tid++) {
+		for (q = 0; q < QOS_TID_MDSUQ_MAX; q++) {
+			ath12k_dp_hist_init(&stats->delay[tid][q].delay_hist,
+					    lat_hist_type);
+		}
+	}
+}
+
 bool ath12k_dp_qos_stats_alloc(struct ath12k *ar,
 			       struct ieee80211_vif *vif,
 			       struct ath12k_dp_link_peer *peer)
 {
 	struct ath12k_dp_link_peer_qos_stats *link_qos_stats = NULL;
+	u8 lat_hist_type;
 
 	/* already allocated */
 	if (peer->peer_stats.link_qos_stats)
@@ -1507,12 +1522,19 @@ bool ath12k_dp_qos_stats_alloc(struct ath12k *ar,
 	    !ath12k_debugfs_is_qos_stats_enabled(ar))
 		return false;
 
+	if (!peer->dp_peer->mld_stats.mld_qos_stats)
+		return false;
+
 	link_qos_stats = kzalloc(sizeof(*link_qos_stats), GFP_ATOMIC);
 	if (!link_qos_stats) {
 		ath12k_err(ar->ab, "Peer QoS stats allocation failed for peer: %pM link_id: %u\n",
 			   peer->addr, peer->link_id);
 		return false;
 	}
+
+	lat_hist_type = peer->dp_peer->mld_stats.mld_qos_stats->lat_hist_type;
+
+	ath12k_dp_qos_link_stats_hist_init(link_qos_stats, lat_hist_type);
 
 	peer->peer_stats.link_qos_stats = link_qos_stats;
 
@@ -2291,9 +2313,24 @@ EXPORT_SYMBOL(ath12k_dp_peer_stats_free);
 
 static void ath12k_dp_qos_link_stats_alloc(struct ath12k_dp_link_peer *link_peer)
 {
+	u8 lat_hist_type;
+
 	link_peer->peer_stats.link_qos_stats =
 		kzalloc(sizeof(*link_peer->peer_stats.link_qos_stats),
 			GFP_ATOMIC);
+	if (!link_peer->peer_stats.link_qos_stats)
+		return;
+
+	if (!link_peer->dp_peer->mld_stats.mld_qos_stats) {
+		kfree(link_peer->peer_stats.link_qos_stats);
+		link_peer->peer_stats.link_qos_stats = NULL;
+		return;
+	}
+
+	lat_hist_type = link_peer->dp_peer->mld_stats.mld_qos_stats->lat_hist_type;
+
+	ath12k_dp_qos_link_stats_hist_init(link_peer->peer_stats.link_qos_stats,
+					   lat_hist_type);
 }
 
 static void ath12k_dp_tx_stats_free(struct ath12k_dp_link_peer *link_peer)

@@ -91,6 +91,19 @@ static u16 ath12k_dp_hist_hw_tx_comp_dbucket[HIST_BUCKET_MAX] = {
 	0, 250, 500, 750, 1000, 1500, 2000, 2500, 5000, 6000, 7000, 8000, 9000};
 
 /*
+ * ath12k_dp_hist_sdwf_dbucket: SDWF latency boundaries in us
+ *
+ * @index_0 = 0_512 us
+ * @index_1 = 512_1024 us
+ * @index_2 = 1024_2048 us
+ * @index_3 = 2048_4096 us
+ * @index_4 = 4096_8192 us
+ * @index_5 = 8192+ us
+ */
+static u16 ath12k_dp_hist_sdwf_dbucket[HIST_BUCKET_MAX] = {
+	0, 512, 1024, 2048, 4096, 8192};
+
+/*
  * ath12k_dp_pdev_sw_enq_dbucket: Pdev software enqueue delay bucket in ms
  * @index_0 = 0_1 ms
  * @index_1 = 1_2 ms
@@ -146,6 +159,17 @@ static u16 ath12k_dp_pdev_intfrm_dbucket[HIST_BUCKET_MAX] = {
  */
 static u16 ath12k_dp_pdev_hwtx_dbucket[HIST_BUCKET_MAX] = {
 	0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 250, 500};
+
+/*
+ * Default MCS-to-bin boundary starts for TX stream rate stats:
+ *   MCS 0-2  -> bin 0,  MCS 3-5  -> bin 1,  MCS 6-7  -> bin 2
+ *   MCS 8-9  -> bin 3,  MCS 10-11 -> bin 4, MCS 12-13 -> bin 5
+ *   MCS 14-15 -> bin 6, MCS 16-19 -> bin 7
+ *
+ * Each entry is the first MCS index that belongs to that bin.
+ */
+static const u8 ath12k_dp_default_mcs_bin_starts[] = {
+	0, 3, 6, 8, 10, 12, 14, 16};
 
 /**
  * ath12k_dp_aggr_per_pkt_tx_stats - Aggregate per-packet TX statistics
@@ -711,11 +735,12 @@ int ath12k_dp_pdev_get_tid_stats(struct ath12k *ar,
  *
  * Return: The bucket index
  */
-static int ath12k_dp_hist_find_bucket_idx(u16 *bucket_array, u32 value)
+static int ath12k_dp_hist_find_bucket_idx(u16 *bucket_array,
+					  u8 max_idx, u32 value)
 {
 	u8 idx = HIST_BUCKET_0;
 
-	for (; idx < (HIST_BUCKET_MAX - 1); idx++) {
+	for (; idx < max_idx; idx++) {
 		if (value <= bucket_array[idx + 1])
 			break;
 	}
@@ -744,37 +769,42 @@ static void ath12k_dp_hist_fill_buckets(struct hist_bucket *hist_bucket, u32 val
 	case HIST_TYPE_SW_ENQEUE_DELAY:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_hist_sw_enq_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
 		break;
 	case HIST_TYPE_HW_COMP_DELAY:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_hist_hw_enque_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
 		break;
 	case HIST_TYPE_REAP_STACK:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_hist_rx_reap2stack_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
 		break;
 	case HIST_TYPE_HW_TX_COMP_DELAY:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_hist_hw_tx_comp_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
 		break;
 	case HIST_TYPE_PDEV_SW_ENQEUE_DELAY:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_pdev_sw_enq_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
 		break;
 	case HIST_TYPE_PDEV_HW_TX_COMP_DELAY:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_pdev_hwtx_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
 		break;
 	case HIST_TYPE_PDEV_SW_INTERFRAME_DELAY:
 		idx =
 		    ath12k_dp_hist_find_bucket_idx(&ath12k_dp_pdev_intfrm_dbucket[0],
-						   value);
+						   HIST_BUCKET_MAX - 1, value);
+		break;
+	case HIST_TYPE_SDWF_DELAY:
+		idx =
+			ath12k_dp_hist_find_bucket_idx(&ath12k_dp_hist_sdwf_dbucket[0],
+						       HIST_BUCKET_5, value);
 		break;
 	default:
 		__ath12k_warn(NULL, "Unknown hist_type %d\n", hist_type);
@@ -1247,6 +1277,30 @@ out:
 }
 EXPORT_SYMBOL(ath12k_qos_stats_update);
 
+void ath12k_dp_fill_sdwf_latency_bins(u16 *bins, u8 num_bins)
+{
+	u8 i;
+
+	if (!bins || num_bins > HIST_BUCKET_MAX - 1)
+		return;
+
+	for (i = 0; i < num_bins; i++)
+		bins[i] = ath12k_dp_hist_sdwf_dbucket[i + 1];
+}
+EXPORT_SYMBOL(ath12k_dp_fill_sdwf_latency_bins);
+
+void ath12k_dp_fill_mcs_bin_starts(u8 *bins, u8 num_bins)
+{
+	u8 i;
+
+	if (!bins || num_bins > ARRAY_SIZE(ath12k_dp_default_mcs_bin_starts))
+		return;
+
+	for (i = 0; i < num_bins; i++)
+		bins[i] = ath12k_dp_default_mcs_bin_starts[i];
+}
+EXPORT_SYMBOL(ath12k_dp_fill_mcs_bin_starts);
+
 /**
  * ath12k_dp_netstats_peer_update - DP-only: accumulate net stats for one peer
  * @dp_hw:          group-level DP hardware context (DP object)
@@ -1553,3 +1607,79 @@ ath12k_dp_tx_update_peer_latency_stats(struct ath12k_pdev_dp *dp_pdev,
 		(dp_pdev, peer, hw_enqueue_tstamp, ts, ring);
 }
 EXPORT_SYMBOL(ath12k_dp_tx_update_peer_latency_stats);
+
+void
+ath12k_copy_hist_bucket_arr(struct ath12k_dp_hist_bucket_info *bucket_info,
+			    enum hist_types hist_type)
+{
+	u8 max_idx = HIST_BUCKET_MAX;
+	u16 *s_arr = NULL;
+
+	switch (hist_type) {
+	case HIST_TYPE_SDWF_DELAY:
+		s_arr = ath12k_dp_hist_sdwf_dbucket;
+		max_idx = HIST_BUCKET_5 + 1;
+		break;
+	case HIST_TYPE_HW_TX_COMP_DELAY:
+		s_arr = ath12k_dp_hist_hw_tx_comp_dbucket;
+		max_idx = HIST_BUCKET_MAX;
+		break;
+	default:
+		break;
+	}
+
+	if (s_arr) {
+		memcpy(bucket_info->arr, s_arr, sizeof(u16) * max_idx);
+		bucket_info->max_idx = max_idx;
+	}
+}
+
+/**
+ * ath12k_dp_compact_mcs_bins() - Compact pkt_type[DOT11_MAX][MAX_MCS] into
+ *				   ATH12K_SDWF_MCS_BIN_NUM bins.
+ *
+ * Normalizes across all 802.11 packet types (DOT11_A..DOT11_BN) by summing
+ * their mcs_count[] values, then compacts the resulting 25-entry MCS array
+ * into @num_bins output bins using ath12k_dp_default_mcs_bin_starts[].
+ *
+ * For each output bin @b:
+ *   bins[b] = sum over t in [0, DOT11_MAX) of
+ *               sum over mcs in [bin_starts[b], bin_starts[b+1]) of
+ *                 pkt_type[t].mcs_count[mcs]
+ *
+ * The last bin extends to MAX_MCS (inclusive upper bound is MAX_MCS - 1).
+ *
+ * This produces a single u32[8] that is valid for both SFE and DS
+ * (direct-switch) modes on Wi-Fi 8 platforms, and aligns with the HW
+ * stream stats (TASC) bin layout.
+ *
+ * @pkt_type: source array of DOT11_MAX pkt_type entries (from
+ *            ath12k_dp_qos_tx_stats::pkt_type[])
+ * @bins:     output array of @num_bins u32 counts; caller must ensure
+ *            it is large enough
+ * @num_bins: number of output bins; must be <=
+ *            ARRAY_SIZE(ath12k_dp_default_mcs_bin_starts)
+ */
+void ath12k_dp_compact_mcs_bins(const struct pkt_type *pkt_type,
+				u32 *bins, u8 num_bins)
+{
+	u8 b, t, mcs, next_start;
+
+	if (!pkt_type || !bins || !num_bins ||
+	    num_bins > ARRAY_SIZE(ath12k_dp_default_mcs_bin_starts))
+		return;
+
+	memset(bins, 0, num_bins * sizeof(u32));
+
+	for (b = 0; b < num_bins; b++) {
+		next_start = (b + 1 < num_bins) ?
+			     ath12k_dp_default_mcs_bin_starts[b + 1] : MAX_MCS;
+		for (t = 0; t < DOT11_MAX; t++) {
+			for (mcs = ath12k_dp_default_mcs_bin_starts[b];
+			     mcs < next_start; mcs++) {
+				bins[b] += pkt_type[t].mcs_count[mcs];
+			}
+		}
+	}
+}
+EXPORT_SYMBOL(ath12k_dp_compact_mcs_bins);

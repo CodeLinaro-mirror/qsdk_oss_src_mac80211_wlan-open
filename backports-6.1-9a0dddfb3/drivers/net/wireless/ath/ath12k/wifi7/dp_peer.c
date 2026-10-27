@@ -61,6 +61,24 @@ static void ath12k_wifi7_peer_ml_id_free(struct ath12k_hw *ah,
 	ah->num_ml_peers--;
 }
 
+static int
+ath12k_wifi7_dp_peer_stats_alloc(struct ath12k_dp_peer *dp_peer,
+				 struct ath12k_pdev_dp *dp_pdev)
+{
+	int ret;
+
+	ret = ath12k_dp_peer_stats_alloc(dp_peer, dp_pdev);
+	if (ret)
+		return ret;
+
+	if (dp_peer->mld_stats.mld_qos_stats) {
+		dp_peer->mld_stats.mld_qos_stats->lat_hist_type =
+			HIST_TYPE_HW_TX_COMP_DELAY;
+	}
+
+	return 0;
+}
+
 int ath12k_wifi7_dp_peer_create(struct ath12k_hw *ah, u8 *addr,
 				struct ath12k_dp_peer_create_params *params,
 				struct ieee80211_vif *vif)
@@ -168,7 +186,7 @@ int ath12k_wifi7_dp_peer_create(struct ath12k_hw *ah, u8 *addr,
 
 	rcu_read_lock();
 	dp_pdev = ath12k_dp_hw_grp_to_dp_pdev(ah->ag->dp_hw_grp, params->hw_link_id);
-	ret = ath12k_dp_peer_stats_alloc(dp_peer, dp_pdev);
+	ret = ath12k_wifi7_dp_peer_stats_alloc(dp_peer, dp_pdev);
 	if (ret) {
 		rcu_read_unlock();
 		if (sta && sta->mlo)

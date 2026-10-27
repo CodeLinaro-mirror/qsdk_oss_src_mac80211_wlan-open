@@ -1209,11 +1209,13 @@ void ath12k_telemetry_update_delay_stats(struct ath12k_dp_qos_delay_stats *delay
 					 u8 link_id,
 					 struct ath12k_dp_link_peer *link_peer,
 					 struct ath12k_dp_peer *mld_peer,
-					 u8 tid, u8 q_idx)
+					 u8 tid, u8 q_idx,
+					 struct ath12k_dp_hist_bucket_info *b_info)
 {
 	struct ath12k_dp_qos_delay_stats *qos_delay;
 	struct ath12k_dp_peer_qos *qos = NULL;
 	u32 nwdelay_avg = 0, swdelay_avg = 0, hwdelay_avg = 0;
+	enum hist_types hist_type = HIST_TYPE_MAX;
 
 	qos = mld_peer->qos;
 	if (!qos)
@@ -1230,6 +1232,7 @@ void ath12k_telemetry_update_delay_stats(struct ath12k_dp_qos_delay_stats *delay
 			qos_delay =
 				&link_peer->peer_stats.link_qos_stats->delay[tid][q_idx];
 			ath12k_copy_delay_stats(qos_delay, delay);
+			hist_type = qos_delay->delay_hist.hist.hist_type;
 		}
 		goto tele_stats_fill;
 	}
@@ -1237,6 +1240,7 @@ void ath12k_telemetry_update_delay_stats(struct ath12k_dp_qos_delay_stats *delay
 	if (link_peer->peer_stats.link_qos_stats) {
 		qos_delay = &link_peer->peer_stats.link_qos_stats->delay[tid][q_idx];
 		ath12k_copy_delay_stats(qos_delay, delay);
+		hist_type = qos_delay->delay_hist.hist.hist_type;
 	}
 
 tele_stats_fill:
@@ -1252,13 +1256,16 @@ tele_stats_fill:
 		delay->swdelay_avg = swdelay_avg;
 		delay->hwdelay_avg = hwdelay_avg;
 	}
+
+	ath12k_copy_hist_bucket_arr(b_info, hist_type);
 }
 
 static int
 ath12k_telemetry_get_qos_delaystats(struct ath12k_base *ab,
 				    struct ath12k_dp_link_peer_qos_stats *link_qos_stats,
 				    u8 svc_id, u8 link_id,
-				    struct ath12k_dp_link_peer *link_peer)
+				    struct ath12k_dp_link_peer *link_peer,
+				    struct ath12k_dp_hist_bucket_info *b_info)
 {
 	struct ath12k_dp_peer *mld_peer;
 	struct ath12k_dp_qos_delay_stats *delay;
@@ -1277,7 +1284,8 @@ ath12k_telemetry_get_qos_delaystats(struct ath12k_base *ab,
 								    link_peer,
 								    mld_peer,
 								    tid,
-								    q_idx);
+								    q_idx,
+								    b_info);
 			}
 		}
 	} else {
@@ -1287,7 +1295,7 @@ ath12k_telemetry_get_qos_delaystats(struct ath12k_base *ab,
 			return -EINVAL;
 		ath12k_telemetry_update_delay_stats(delay, link_id,
 						    link_peer, mld_peer,
-						    tid, q_idx);
+						    tid, q_idx, b_info);
 		link_qos_stats->tid = tid;
 		link_qos_stats->msduq = q_idx;
 	}
@@ -1411,12 +1419,14 @@ skip_link_mac_fill:
 	spin_lock_bh(&ab->dp->dp_lock);
 	struct ath12k_dp_link_peer_qos_stats *qos_stats =
 		telemetry_peer->link_peer_stats.link_qos_stats;
+	struct ath12k_dp_hist_bucket_info *b_info = &telemetry_peer->bucket_info;
 	if (cmd->feat.feat_sdwfdelay) {
 		ret = ath12k_telemetry_get_qos_delaystats(ab,
 							  qos_stats,
 							  cmd->svc_id,
 							  cmd->link_id,
-							  peer);
+							  peer,
+							  b_info);
 		if (ret)
 			goto end;
 	}

@@ -45,6 +45,13 @@ struct ath12k_dp_link_peer;
 #define MAX_MCS_11BN 24
 #define MAX_MCS (24 + 1)
 
+/* Number of MCS bins used by the Wi-Fi 8 HW stream stats engine (TASC).
+ * Also used for the type-normalized 8-bin MCS count in SDWF TX telemetry,
+ * which compacts pkt_type[DOT11_MAX][MAX_MCS] into this many bins using
+ * ath12k_dp_default_mcs_bin_starts[].
+ */
+#define ATH12K_SDWF_MCS_BIN_NUM  8
+
 #define INVALID_RSSI	GENMASK(7, 0)
 #define INVALID_RATE	GENMASK(7, 0)
 
@@ -638,6 +645,7 @@ enum hist_types {
 	HIST_TYPE_PDEV_SW_ENQEUE_DELAY,
 	HIST_TYPE_PDEV_HW_TX_COMP_DELAY,
 	HIST_TYPE_PDEV_SW_INTERFRAME_DELAY,
+	HIST_TYPE_SDWF_DELAY,
 	HIST_TYPE_MAX,
 };
 
@@ -832,6 +840,9 @@ struct ath12k_mld_qos_stats {
 	struct fw_mpdu_stats svc_intval_stats;
 	struct fw_mpdu_stats burst_size_stats;
 	u32 queue_depth;
+
+	/* add new stats above */
+	u8 lat_hist_type;
 };
 
 DECLARE_EWMA(avg_ack_rssi, 10, 8)
@@ -1264,6 +1275,11 @@ struct ath12k_mac80211_flow_stats {
 	u32 rx_forwarded_pkts; /* frames forwarded in bridge */
 };
 
+struct ath12k_dp_hist_bucket_info {
+	u16 arr[HIST_BUCKET_MAX];
+	u8 max_idx;
+};
+
 struct ath12k_telemetry_dp_peer {
 	bool is_extended;
 	int peer_type;
@@ -1276,6 +1292,7 @@ struct ath12k_telemetry_dp_peer {
 	struct ath12k_dp_rx_pkt_ppdu_stats rx_pkt_ppdu_stats;
 	/* mac80211-layer TX/RX flow counters - per peer */
 	struct ath12k_mac80211_flow_stats mac80211_flow;
+	struct ath12k_dp_hist_bucket_info bucket_info;
 };
 
 /**
@@ -2137,6 +2154,9 @@ void ath12k_qos_stats_update(struct ath12k_dp_peer *mld_peer,
 			     ktime_t timestamp,
 			     u32 hw_delay);
 
+void ath12k_dp_fill_sdwf_latency_bins(u16 *bins, u8 num_bins);
+void ath12k_dp_fill_mcs_bin_starts(u8 *bins, u8 num_bins);
+
 void ath12k_dp_netstats_peer_update(struct ath12k_dp_hw *dp_hw,
 				    struct ath12k_pdev_dp *dp_pdev,
 				    const u8 *dp_peer_addr,
@@ -2251,5 +2271,12 @@ static inline u16 ath12k_db_add_array(u16 *vals, int n)
 	}
 	return vals[0];
 }
+
+void
+ath12k_copy_hist_bucket_arr(struct ath12k_dp_hist_bucket_info *bucket_info,
+			    enum hist_types hist_type);
+
+void ath12k_dp_compact_mcs_bins(const struct pkt_type *pkt_type,
+				u32 *bins, u8 num_bins);
 
 #endif

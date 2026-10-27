@@ -3959,6 +3959,11 @@ static int get_feat_sdwftx_attr_size_per_msduq(void)
 	nested3_size = nla_total_size_nested(attr_size) *DOT11_MAX;
 	/* pkt type */
 	nested2_size = nla_total_size_nested(nested3_size + attr_size);
+
+	/* 8-bin type-normalized MCS count */
+	attr_size = nla_total_size(sizeof(u32)) * ATH12K_SDWF_MCS_BIN_NUM;
+	nested2_size += nla_total_size_nested(attr_size);
+
 	/* sdwftx stats per msduq */
 	payload_size += nla_total_size_nested(nested2_size + payload_size);
 
@@ -4009,6 +4014,8 @@ static int get_feat_sdwfdelay_attr_size_per_msduq(void)
 	attr_size += nla_total_size(sizeof(delay.delay_hist.min));
 	attr_size += nla_total_size(sizeof(delay.delay_hist.max));
 	attr_size += nla_total_size(sizeof(delay.delay_hist.avg));
+	attr_size += nla_total_size(sizeof(u16) * HIST_BUCKET_MAX);
+	attr_size += nla_total_size(sizeof(u8));
 
 	attr1_size = nla_total_size(sizeof(u32)) * HIST_BUCKET_MAX;
 	/* HW_TX_COMP_DELAY nest */
@@ -7837,6 +7844,30 @@ ath12k_tele_sdwftx_stats_update(struct sk_buff *skb, struct ath12k_dp_qos_tx_sta
 	nla_nest_end(skb, attr2);
 	nla_nest_end(skb, attr1);
 
+	u32 mcs_bins[ATH12K_SDWF_MCS_BIN_NUM];
+	int bin;
+
+	ath12k_dp_compact_mcs_bins(tx->pkt_type, mcs_bins,
+				   ATH12K_SDWF_MCS_BIN_NUM);
+
+	attr1 = nla_nest_start(skb,
+			       QCA_WLAN_VENDOR_ATTR_TELE_SDWFTX_MCS_BIN);
+	if (!attr1) {
+		ath12k_err(NULL, "nla_nest_failure: SDWFTX MCS_BIN\n");
+		goto end;
+	}
+	for (bin = 0; bin < ATH12K_SDWF_MCS_BIN_NUM; bin++) {
+		if (nla_put_u32(skb,
+				QCA_WLAN_VENDOR_ATTR_TELE_SDWFTX_MCS_BIN_IDX0 + bin,
+				mcs_bins[bin])) {
+			ath12k_err(NULL,
+				   "nla_put_failure: SDWFTX MCS_BIN idx %d\n",
+				   bin);
+			goto end;
+		}
+	}
+	nla_nest_end(skb, attr1);
+
 	attr1 = nla_nest_start(skb, QCA_WLAN_VENDOR_ATTR_TELE_SDWFTX_PKT_TYPE);
 	if (!attr1) {
 		ath12k_err(NULL, "nla_nest_failure: SDWFTX PKT_TYPE\n");
@@ -7958,7 +7989,8 @@ end:
 
 static int ath12k_tele_sdwfdelay_stats_update(struct sk_buff *skb,
 					      struct ath12k_dp_qos_delay_stats *delay,
-					      u8 tid, u8 q_id)
+					      u8 tid, u8 q_id,
+					      struct ath12k_dp_hist_bucket_info *b_info)
 {
 	struct nlattr *attr1 = NULL, *attr2 = NULL, *attr3 = NULL;
 	size_t size;
@@ -8024,6 +8056,19 @@ static int ath12k_tele_sdwfdelay_stats_update(struct sk_buff *skb,
 
 	nla_nest_end(skb, attr2);
 
+	/* Send bucket boundary info if available */
+	if (b_info && b_info->max_idx > 0) {
+		if (nla_put(skb,
+			    QCA_WLAN_VENDOR_ATTR_TELE_SDWFDELAY_HWDELAY_BUCKET_ARR,
+			    sizeof(u16) * b_info->max_idx, b_info->arr) ||
+		    nla_put_u8(skb,
+			       QCA_WLAN_VENDOR_ATTR_TELE_SDWFDELAY_HWDELAY_BUCKET_MAX_IDX,
+			       b_info->max_idx)) {
+			ath12k_err(NULL, "nla_put_failure: SDWF DELAY bucket info\n");
+			goto end;
+		}
+	}
+
 	nla_nest_end(skb, attr1);
 	ret = 0;
 end:
@@ -8033,7 +8078,8 @@ end:
 static int
 ath12k_fill_sdwfdelay_stats(struct sk_buff *skb,
 			    struct ath12k_dp_link_peer_qos_stats *link_qos_stats,
-			    u8 svc_id)
+			    u8 svc_id,
+			    struct ath12k_dp_hist_bucket_info *b_info)
 {
 	struct nlattr *attr = NULL;
 	struct ath12k_dp_qos_delay_stats *delay = NULL;
@@ -8052,7 +8098,9 @@ ath12k_fill_sdwfdelay_stats(struct sk_buff *skb,
 					ath12k_err(NULL, "nla_nest_failure: SDWF DELAY for msduq %u\n", msduq);
 					goto end;
 				}
-				ret = ath12k_tele_sdwfdelay_stats_update(skb, delay, tid, q_idx);
+				ret = ath12k_tele_sdwfdelay_stats_update(skb, delay,
+									 tid, q_idx,
+									 b_info);
 				if (ret) {
 					ath12k_err(NULL, "sdwf delay stats update failure for msduq %u\n", msduq);
 					goto end;
@@ -8075,7 +8123,8 @@ ath12k_fill_sdwfdelay_stats(struct sk_buff *skb,
 
 		ret = ath12k_tele_sdwfdelay_stats_update(skb, delay,
 							 link_qos_stats->tid,
-							 link_qos_stats->msduq);
+							 link_qos_stats->msduq,
+							 b_info);
 		if (ret) {
 			ath12k_err(NULL, "sdwf stats update failure for msduq : 0\n");
 			goto end;
@@ -8091,6 +8140,7 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 					    struct ath12k_telemetry_command *cmd)
 {
 	struct ath12k_telemetry_dp_peer *telemetry_peer;
+	struct ath12k_dp_hist_bucket_info *b_info;
 	struct ath12k_dp_link_peer_hw_stats *hw_link_stats = NULL;
 	struct ath12k_dp_peer_hw_stats *hw_stats = NULL;
 	struct ath12k_htt_tx_ppdu_stats *tx_ppdu_stats = NULL;
@@ -8277,6 +8327,7 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 		}
 
 		qos_stats = telemetry_peer->link_peer_stats.link_qos_stats;
+		b_info = &telemetry_peer->bucket_info;
 		if (cmd->feat.feat_sdwftx) {
 			attr = nla_nest_start(vendor_event,
 					      QCA_VENDOR_ATTR_WLAN_TELEMETRY_SDWFTX_STATS_EVENT);
@@ -8307,7 +8358,8 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 
 			if (ath12k_fill_sdwfdelay_stats(vendor_event,
 							qos_stats,
-							cmd->svc_id)) {
+							cmd->svc_id,
+							b_info)) {
 				ath12k_err(NULL, "nla put failure: SDWF delay stats");
 				ret = -EINVAL;
 				goto out;
