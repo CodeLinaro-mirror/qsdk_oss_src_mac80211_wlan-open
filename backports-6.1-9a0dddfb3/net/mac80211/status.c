@@ -362,6 +362,7 @@ ieee80211_add_tx_radiotap_header(struct ieee80211_local *local,
 	bool has_mon_offload;
 	bool has_eht_usig;
 	bool has_eht;
+	bool has_he;
 	bool has_tlv_at_end;
 	__le32 *it_present;
 	u32 end_tlvs_len = 0;
@@ -379,6 +380,8 @@ ieee80211_add_tx_radiotap_header(struct ieee80211_local *local,
 		       tx_mon_hw_check(&status->mon_info, EHT_USIG_INFO);
 	has_eht = has_mon_offload &&
 		  tx_mon_hw_check(&status->mon_info, EHT_INFO);
+	has_he = has_mon_offload &&
+		 tx_mon_hw_check(&status->mon_info, HE_INFO);
 	has_tlv_at_end = has_mon_offload &&
 			 tx_mon_hw_check(&status->mon_info, TLV_AT_END);
 
@@ -569,8 +572,8 @@ ieee80211_add_tx_radiotap_header(struct ieee80211_local *local,
 		pos++;
 		/* u16 partial_aid */
 		pos += 2;
-	} else if (status_rate && (status_rate->rate_idx.flags &
-					RATE_INFO_FLAGS_HE_MCS))
+	} else if (has_he || (status_rate && (status_rate->rate_idx.flags &
+		   RATE_INFO_FLAGS_HE_MCS)))
 	{
 		struct ieee80211_radiotap_he *he;
 
