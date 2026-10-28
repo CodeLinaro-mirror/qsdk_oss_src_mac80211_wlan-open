@@ -24150,6 +24150,8 @@ void ath12k_mac_op_remove_interface(struct ieee80211_hw *hw,
 		}
 
 		ath12k_mac_remove_link_interface(hw, arvif);
+		kfree(arvif->qos_map);
+		arvif->qos_map = NULL;
 		ath12k_mac_unassign_link_vif(arvif);
 	}
 
