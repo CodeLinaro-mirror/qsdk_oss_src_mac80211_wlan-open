@@ -23954,8 +23954,11 @@ int ath12k_mac_op_add_interface(struct ieee80211_hw *hw,
 		vlan_master_vif = wdev_to_ieee80211_vif_vlan(wdev, true);
 		vlan_master_ahvif = ath12k_vif_to_ahvif(vlan_master_vif);
 		ahvif->vdev_type = WMI_VDEV_TYPE_AP;
-		if (!vlan_master_ahvif)
+		if (!vlan_master_ahvif) {
+			free_percpu(ahvif->tstats);
+			ahvif->tstats = NULL;
 			goto exit;
+		}
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 		ppe_vp_type = vlan_master_ahvif->dp_vif.ppe_vp_type;
 		ppe_core_mask = vlan_master_ahvif->dp_vif.ppe_core_mask;
@@ -23994,8 +23997,11 @@ ppe_vp_config:
 			if (ahvif->dp_vif.ppe_vp_type == PPE_VP_USER_TYPE_DS)
 				ret = ath12k_vif_update_vp_config(ahvif, PPE_VP_USER_TYPE_PASSIVE);
 #endif
-			if (ret)
+			if (ret) {
+				free_percpu(ahvif->tstats);
+				ahvif->tstats = NULL;
 				return ret;
+			}
 		} else {
 			vlan_iface->parent_vif = vlan_master_vif;
 			if (!links_map && vlan_master_ahvif)
