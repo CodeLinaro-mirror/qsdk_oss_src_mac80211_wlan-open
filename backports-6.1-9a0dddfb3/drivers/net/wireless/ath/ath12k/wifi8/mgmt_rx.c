@@ -113,6 +113,8 @@ out:
 			rx_desc->is_frag = 0;
 			skb = rx_desc->skb;
 			rx_desc->skb = NULL;
+			if (!skb)
+				continue;
 			ath12k_core_dma_unmap_single(mgmt->dev, rx_desc->paddr,
 						     skb->len + skb_tailroom(skb),
 						     DMA_FROM_DEVICE);
