@@ -6003,14 +6003,17 @@ static int ath12k_qmi_ext_fw_bin_load(struct ath12k_base *ab,
 			data = ab->fw.aux_data;
 			len = ab->fw.aux_len;
 		} else {
-			fw = ath12k_core_firmware_request(ab, "aux.bin");
+			fw = ath12k_core_firmware_request(ab, "aux_ucode.bin");
 			if (IS_ERR(fw)) {
-				ret = PTR_ERR(fw);
-				ath12k_core_create_firmware_path(ab, "aux.bin",
-								 path, sizeof(path));
-				ath12k_err(ab, "failed to load %s/aux.bin: %d\n",
-					   path, ret);
-				return ret;
+				fw = ath12k_core_firmware_request(ab, "aux.bin");
+				if (IS_ERR(fw)) {
+					ret = PTR_ERR(fw);
+					ath12k_core_create_firmware_path(ab, "aux.bin",
+								path, sizeof(path));
+					ath12k_err(ab, "failed to load %s/aux_ucode.bin or aux.bin: %d\n",
+						   path, ret);
+					return ret;
+				}
 			}
 		}
 		break;
@@ -6020,14 +6023,17 @@ static int ath12k_qmi_ext_fw_bin_load(struct ath12k_base *ab,
 			data = ab->fw.mcss_data;
 			len = ab->fw.mcss_len;
 		} else {
-			fw = ath12k_core_firmware_request(ab, "mcss.bin");
+			fw = ath12k_core_firmware_request(ab, "mcss_ucode.bin");
 			if (IS_ERR(fw)) {
-				ret = PTR_ERR(fw);
-				ath12k_core_create_firmware_path(ab, "mcss.bin",
-								 path, sizeof(path));
-				ath12k_err(ab, "failed to load %s/mcss.bin: %d\n",
-					   path, ret);
-				return ret;
+				fw = ath12k_core_firmware_request(ab, "mcss.bin");
+				if (IS_ERR(fw)) {
+					ret = PTR_ERR(fw);
+					ath12k_core_create_firmware_path(ab, "mcss.bin",
+								path, sizeof(path));
+					ath12k_err(ab, "failed to load %s/mcss_ucode.bin or mcss.bin: %d\n",
+						   path, ret);
+					return ret;
+				}
 			}
 		}
 		break;
