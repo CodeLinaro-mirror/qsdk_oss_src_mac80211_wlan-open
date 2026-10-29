@@ -8481,6 +8481,10 @@ ath12k_wmi_copy_resource_config(struct ath12k_base *ab,
 	ath12k_wmi_set_hw_blocklist_host_service_flag_extn(ab, wmi_cfg, tg_cfg);
 #endif
 
+	if (tg_cfg->afc_frag_support)
+		wmi_cfg->host_service_flags |=
+		    cpu_to_le32(BIT(WMI_RSRC_CFG_HOST_SVC_FLAG_AFC_FRAGMENT_SUPPORT_BIT));
+
 	wmi_cfg->host_service_flags |=
 		cpu_to_le32(tg_cfg->host_reo_mgmt_support <<
 			    WMI_RSRC_CFG_HOST_SVC_REO_MGMT_SUPPORT);
@@ -8828,6 +8832,9 @@ int ath12k_wmi_cmd_init(struct ath12k_base *ab)
 
 	if (test_bit(WMI_TLV_SERVICE_AFC_SUPPORT, ab->wmi_ab.svc_map))
 		ath12k_set_afc_config(&arg.res_cfg, ab);
+
+	if (test_bit(WMI_SERVICE_NEW_AFC_FW_FRAGMENT_SUPPORT, ab->wmi_ab.svc_map))
+		arg.res_cfg.afc_frag_support = true;
 
 #ifdef CPTCFG_QCN_EXTN
 	ath12k_wmi_set_hw_blocklist_service_support_extn(ab, &arg.res_cfg);
@@ -10837,6 +10844,75 @@ static int ath12k_copy_afc_expiry_event(struct ath12k_base *ab,
 	return 0;
 }
 
+/**
+ * ath12k_wmi_parse_afc_event_meta_data - Parse AFC fragment metadata
+ * @afc: AFC information to populate with the parsed metadata
+ * @ptr: Pointer to the nested AFC metadata TLV
+ * @len: Length of the nested TLV payload
+ *
+ * Parse the nested metadata TLV carried in an AFC array-struct event. The
+ * metadata identifies the radio and the fragment sequence associated with
+ * the AFC power event.
+ *
+ * Return: 0 on success, or -EINVAL if the metadata TLV is malformed or has an
+ * invalid PHY ID.
+ */
+static int ath12k_wmi_parse_afc_event_meta_data(struct ath12k_afc_info *afc,
+						const void *ptr, u16 len)
+{
+	const struct wmi_afc_event_meta_data *meta = ptr;
+	u32 meta_data;
+	u32 phy_id;
+	u32 tlv_tag;
+	u32 tlv_len;
+	const u32 expected_len = sizeof(*meta) - TLV_HDR_SIZE;
+
+	if (!ptr || len < sizeof(*meta)) {
+		ath12k_dbg(NULL, ATH12K_DBG_AFC, "AFC metadata TLV too short: len=%u expected=%zu\n",
+			   len, sizeof(*meta));
+		return -EINVAL;
+	}
+
+	tlv_tag = u32_get_bits(meta->tlv_header, WMI_TLV_TAG);
+	if (tlv_tag != WMI_TAG_AFC_EVENT_META_DATA) {
+		ath12k_dbg(NULL, ATH12K_DBG_AFC,
+			   "Invalid AFC metadata TLV tag: tag=0x%x expected=0x%x\n",
+			   tlv_tag, WMI_TAG_AFC_EVENT_META_DATA);
+		return -EINVAL;
+	}
+
+	tlv_len = u32_get_bits(meta->tlv_header, WMI_TLV_LEN);
+	if (tlv_len != expected_len) {
+		ath12k_dbg(NULL, ATH12K_DBG_AFC,
+			   "Invalid AFC metadata TLV length: len=%u expected=%u\n",
+			   tlv_len, expected_len);
+		return -EINVAL;
+	}
+
+	phy_id = le32_to_cpu(meta->phy_id);
+	meta_data = le32_to_cpu(meta->afc_event_meta_data);
+
+	/* meta->phy_id is a 32-bit firmware field, while afc->phy_id is u8;
+	 * check U8_MAX to prevent silent truncation before the pdev range check
+	 * in the event handler.
+	 */
+	if (phy_id > U8_MAX) {
+		ath12k_dbg(NULL, ATH12K_DBG_AFC,
+			   "Invalid AFC phy_id %u exceeds u8 range\n", phy_id);
+		return -EINVAL;
+	}
+
+	afc->phy_id = phy_id;
+	afc->total_frags = u32_get_bits(meta_data, WMI_AFC_TOTAL_FRAGMENT);
+	afc->cur_frag_num = u32_get_bits(meta_data, WMI_AFC_CURRENT_FRAGMENT);
+#ifdef CPTCFG_QCN_EXTN
+	afc->blacklist_indication =
+		u32_get_bits(meta_data, WMI_AFC_BLACKLIST_INDICATION);
+#endif
+
+	return 0;
+}
+
 static int ath12k_wmi_afc_event_parser(struct ath12k_base *ab,
 				       u16 tag, u16 len,
 				       const void *ptr, void *data)
@@ -10916,6 +10992,8 @@ static int ath12k_wmi_afc_event_parser(struct ath12k_base *ab,
 			total_eirp_obj = len / sub_tlv_size;
 			ret =  ath12k_wmi_afc_fill_chan_eirp_obj(ab, ptr, len, afc,
 								 total_eirp_obj);
+		} else if (tlv_tag == WMI_TAG_AFC_EVENT_META_DATA) {
+			ret = ath12k_wmi_parse_afc_event_meta_data(afc, ptr, len);
 		}
 		break;
 	default:
@@ -10924,6 +11002,308 @@ static int ath12k_wmi_afc_event_parser(struct ath12k_base *ab,
 	}
 
 	return ret;
+}
+
+/**
+ * ath12k_wmi_afc_pwr_event_init_accumulator - Initialise staged AFC data
+ * @staged: per-pdev AFC staging object
+ * @frag: parsed first AFC fragment
+ *
+ * Transfers the first fragment's allocated reg_info to the staging object.
+ */
+static void ath12k_wmi_afc_pwr_event_init_accumulator(struct ath12k_afc_info *staged,
+						      struct ath12k_afc_info *frag)
+{
+	*staged = *frag;
+	frag->afc_reg_info = NULL;
+}
+
+/**
+ * ath12k_wmi_afc_pwr_event_append_freq_obj - Append SP frequency objects to
+ * staged AFC data
+ *
+ * @acc_sp_frag: staged AFC reg_info
+ * @cur_sp_frag: reg_info from the current fragment
+ *
+ * Returns 0 on success, -ENOMEM if reallocation fails.
+ */
+static int
+ath12k_wmi_afc_pwr_event_append_freq_obj(struct ath12k_afc_sp_reg_info *acc_sp_frag,
+					 struct ath12k_afc_sp_reg_info *cur_sp_frag)
+{
+	struct ath12k_afc_freq_obj *new_freq;
+	u8 old_freq_objs = acc_sp_frag->num_freq_objs;
+	u16 total_freq_objs;
+
+	total_freq_objs = (u16)old_freq_objs + cur_sp_frag->num_freq_objs;
+	if (total_freq_objs > U8_MAX)
+		return -EINVAL;
+
+	new_freq = krealloc(acc_sp_frag->afc_freq_info,
+			    total_freq_objs * sizeof(*new_freq), GFP_ATOMIC);
+	if (!new_freq)
+		return -ENOMEM;
+	memcpy(new_freq + old_freq_objs, cur_sp_frag->afc_freq_info,
+	       cur_sp_frag->num_freq_objs * sizeof(*new_freq));
+	acc_sp_frag->afc_freq_info = new_freq;
+	acc_sp_frag->num_freq_objs = total_freq_objs;
+
+	kfree(cur_sp_frag->afc_freq_info);
+	cur_sp_frag->afc_freq_info = NULL;
+
+	return 0;
+}
+
+/**
+ * ath12k_wmi_afc_pwr_event_append_chan_obj - Append SP channel objects to staged AFC data
+ * @acc_sp_frag: staged AFC reg_info
+ * @cur_sp_frag: reg_info from the current fragment
+ *
+ * Transfers channel objects to the staged array. Chan objects appear only
+ * in the final fragment so acc_sp_frag->afc_chan_info is always NULL on
+ * entry; transfer ownership via direct pointer assignment.
+ */
+static int
+ath12k_wmi_afc_pwr_event_append_chan_obj(struct ath12k_afc_sp_reg_info *acc_sp_frag,
+					 struct ath12k_afc_sp_reg_info *cur_sp_frag)
+{
+	acc_sp_frag->afc_chan_info = cur_sp_frag->afc_chan_info;
+	acc_sp_frag->num_chan_objs = cur_sp_frag->num_chan_objs;
+	cur_sp_frag->afc_chan_info = NULL;
+	cur_sp_frag->num_chan_objs = 0;
+
+	return 0;
+}
+
+/**
+ * ath12k_wmi_afc_accumulate_fragment - Accumulate one AFC fragment per pdev
+ * @frag: parsed per-fragment AFC info
+ * @pdev_id: radio index from frag->phy_id
+ * @ab: ath12k base structure
+ *
+ * Accumulates into ab->afc_frag_info[pdev_id], transferring ownership of the AFC payload
+ * from @frag to the staged object.
+ */
+static int ath12k_wmi_afc_accumulate_fragment(struct ath12k_afc_info *frag, u8 pdev_id,
+					      struct ath12k_base *ab)
+{
+	struct ath12k_afc_info **staged = &ab->afc_frag_info[pdev_id];
+	struct ath12k_afc_sp_reg_info *acc_sp_frag, *cur_sp_frag;
+	u16 expected_frag;
+	int ret;
+
+	cur_sp_frag = frag->afc_reg_info;
+	if (!cur_sp_frag)
+		return 0;
+
+	if (!frag->total_frags || !frag->cur_frag_num ||
+	    frag->cur_frag_num > frag->total_frags) {
+		ath12k_warn(ab, "Invalid AFC fragment sequence: cur=%u total=%u\n",
+			    frag->cur_frag_num, frag->total_frags);
+		return -EINVAL;
+	}
+
+	if (frag->cur_frag_num == 1) {
+		struct ath12k_afc_info *new_staged;
+
+		/* A new first fragment starts a new AFC sequence. Discard any
+		 * incomplete staged sequence from an earlier AFC response.
+		 */
+		if (*staged) {
+			struct ath12k_afc_info *old_staged = *staged;
+
+			ath12k_dbg(ab, ATH12K_DBG_AFC,
+				   "AFC stage reset: phy=%u old_frag=%u/%u\n",
+				   pdev_id, old_staged->cur_frag_num,
+				   old_staged->total_frags);
+			*staged = NULL;
+			ath12k_free_afc_power_event_info(old_staged);
+			kfree(old_staged);
+		}
+
+		new_staged = kzalloc(sizeof(*new_staged), GFP_ATOMIC);
+		if (!new_staged)
+			return -ENOMEM;
+
+		ath12k_wmi_afc_pwr_event_init_accumulator(new_staged, frag);
+		*staged = new_staged;
+		ath12k_dbg(ab, ATH12K_DBG_AFC,
+			   "AFC stage first: phy=%u frag=%u/%u freq=%u chan=%u\n",
+			   pdev_id, frag->cur_frag_num, frag->total_frags,
+			   new_staged->afc_reg_info ?
+			   new_staged->afc_reg_info->num_freq_objs : 0,
+			   new_staged->afc_reg_info ?
+			   new_staged->afc_reg_info->num_chan_objs : 0);
+		return 0;
+	}
+
+	if (!*staged) {
+		ath12k_warn(ab, "AFC fragment %u received with no staged context\n",
+			    frag->cur_frag_num);
+		return -EINVAL;
+	}
+
+	/* All fragments in one sequence must announce the same total */
+	if (frag->total_frags != (*staged)->total_frags) {
+		ath12k_warn(ab, "AFC fragment total mismatch: got %u expected %u\n",
+			    frag->total_frags, (*staged)->total_frags);
+		return -EINVAL;
+	}
+
+	expected_frag = (u16)(*staged)->cur_frag_num + 1;
+	if (frag->cur_frag_num != expected_frag ||
+	    frag->cur_frag_num > frag->total_frags) {
+		ath12k_warn(ab,
+			    "Unexpected AFC fragment %u, expected %u\n",
+			    frag->cur_frag_num, expected_frag);
+		return -EINVAL;
+	}
+
+	acc_sp_frag = (*staged)->afc_reg_info;
+	if (!acc_sp_frag)
+		return -EINVAL;
+
+	if (frag->cur_frag_num != frag->total_frags) {
+		/* All non-final fragments carry frequency objects only. */
+		if (cur_sp_frag->num_chan_objs || cur_sp_frag->afc_chan_info)
+			return -EINVAL;
+
+		if (cur_sp_frag->num_freq_objs) {
+			ret = ath12k_wmi_afc_pwr_event_append_freq_obj(acc_sp_frag,
+								       cur_sp_frag);
+			if (ret)
+				return ret;
+		}
+	} else {
+		/* The final fragment carries channel objects and their EIRP data. */
+		if (cur_sp_frag->num_freq_objs || !cur_sp_frag->num_chan_objs ||
+		    !cur_sp_frag->afc_chan_info)
+			return -EINVAL;
+
+		ret = ath12k_wmi_afc_pwr_event_append_chan_obj(acc_sp_frag, cur_sp_frag);
+		if (ret)
+			return ret;
+	}
+
+	(*staged)->cur_frag_num = frag->cur_frag_num;
+#ifdef CPTCFG_QCN_EXTN
+	(*staged)->blacklist_indication = frag->blacklist_indication;
+#endif
+	kfree(cur_sp_frag);
+	ath12k_dbg(ab, ATH12K_DBG_AFC,
+		   "AFC stage %s: phy=%u frag=%u/%u freq=%u chan=%u\n",
+		   frag->cur_frag_num == frag->total_frags ? "final" : "append",
+		   pdev_id, frag->cur_frag_num, frag->total_frags,
+		   acc_sp_frag->num_freq_objs, acc_sp_frag->num_chan_objs);
+	frag->afc_reg_info = NULL;
+
+	return 0;
+}
+
+/**
+ * ath12k_wmi_handle_afc_fragments - Handle fragmented AFC POWER_INFO events
+ * @afc_info: parsed AFC fragment
+ * @ab: ath12k base structure
+ * @skb: WMI event buffer
+ *
+ * Only AFC power events (ATH12K_AFC_EVENT_POWER_INFO) and their subevents are
+ * fragmented. AFC expiry events (ATH12K_AFC_EVENT_TIMER_EXPIRY) carry only
+ * scalar fields and never exceed the WMI transport limit, so they are never
+ * fragmented. A fragment will not carry any other subevents.
+ *
+ * Accumulates fragments in per-pdev staging storage. The active AFC data is
+ * replaced only after the final fragment has been accumulated.
+ *
+ * Return: &ar->afc for a complete event, or NULL for an intermediate fragment
+ * or an error.
+ */
+static struct ath12k_afc_info *
+ath12k_wmi_handle_afc_fragments(struct ath12k_afc_info *afc_info,
+				struct ath12k_base *ab, struct sk_buff *skb)
+{
+	struct ath12k_afc_info *staged;
+	struct ath12k_afc_info *staged_to_free = NULL;
+	u8 pdev_id = afc_info->phy_id;
+	bool is_last, has_staged;
+#ifdef CPTCFG_QCN_EXTN
+	bool blacklist_pending;
+#endif
+	int ret;
+
+	spin_lock_bh(&ab->base_lock);
+	ret = ath12k_wmi_afc_accumulate_fragment(afc_info, pdev_id, ab);
+	is_last = afc_info->cur_frag_num == afc_info->total_frags;
+	staged = ab->afc_frag_info[pdev_id];
+	has_staged = staged != NULL;
+#ifdef CPTCFG_QCN_EXTN
+	blacklist_pending = has_staged && staged->blacklist_indication;
+#endif
+	spin_unlock_bh(&ab->base_lock);
+
+	/*
+	 * Release allocations still owned by the current fragment. Successful
+	 * ownership transfers clear afc_reg_info, making this a no-op; error and
+	 * empty-fragment paths still require the cleanup.
+	 */
+	ath12k_free_afc_power_event_info(afc_info);
+	if (ret) {
+		spin_lock_bh(&ab->base_lock);
+		staged_to_free = ab->afc_frag_info[pdev_id];
+		ab->afc_frag_info[pdev_id] = NULL;
+		spin_unlock_bh(&ab->base_lock);
+		if (staged_to_free) {
+			ath12k_free_afc_power_event_info(staged_to_free);
+			kfree(staged_to_free);
+		}
+		return NULL;
+	}
+
+	if (!has_staged) {
+		ath12k_dbg(ab, ATH12K_DBG_AFC,
+			   "AFC wait: phy=%u frag=%u/%u reason=no-staged-context\n",
+			   pdev_id, afc_info->cur_frag_num,
+			   afc_info->total_frags);
+		return NULL;
+	}
+
+	if (!is_last) {
+		ath12k_dbg(ab, ATH12K_DBG_AFC,
+			   "AFC wait: phy=%u frag=%u/%u reason=more-afc-fragments\n",
+			   pdev_id, afc_info->cur_frag_num,
+			   afc_info->total_frags);
+		return NULL;
+	}
+
+#ifdef CPTCFG_QCN_EXTN
+	if (blacklist_pending) {
+		ath12k_dbg(ab, ATH12K_DBG_AFC,
+			   "AFC wait: phy=%u frag=%u/%u reason=more-hwbl-fragments\n",
+			   pdev_id, afc_info->cur_frag_num,
+			   afc_info->total_frags);
+		return NULL;
+	}
+
+	if (ath12k_wmi_skb_has_hwbl_extn(ab, skb) &&
+	    ath12k_wmi_handle_afc_power_info_hwbl_extn(ab, skb, afc_info))
+		return NULL;
+#endif
+
+	spin_lock_bh(&ab->base_lock);
+	staged = ab->afc_frag_info[pdev_id];
+	if (!staged) {
+		spin_unlock_bh(&ab->base_lock);
+		return NULL;
+	}
+	ab->afc_frag_info[pdev_id] = NULL;
+	spin_unlock_bh(&ab->base_lock);
+
+	ath12k_dbg(ab, ATH12K_DBG_AFC,
+		   "AFC commit: phy=%u frag=%u/%u\n",
+		   pdev_id, afc_info->cur_frag_num,
+		   afc_info->total_frags);
+	*afc_info = *staged;
+	kfree(staged);
+	return afc_info;
 }
 
 static void ath12k_wmi_afc_event(struct ath12k_base *ab,
@@ -10944,6 +11324,37 @@ static void ath12k_wmi_afc_event(struct ath12k_base *ab,
 		return;
 	}
 
+	pdev_id = afc_info->phy_id;
+	if (pdev_id >= ab->num_radios) {
+		ath12k_warn(ab, "Received AFC Event for Invalid phy id %d\n", pdev_id);
+		ath12k_free_afc_power_event_info(afc_info);
+		return;
+	}
+
+	ar = ab->pdevs[pdev_id].ar;
+	if (!ar) {
+		if (afc_info->event_type != ATH12K_AFC_EVENT_TIMER_EXPIRY) {
+			ath12k_warn(ab, "Failed to get ar for afc processing\n");
+			ath12k_free_afc_power_event_info(afc_info);
+			return;
+		}
+		/* ar may be NULL while the radio is coming up.
+		 * Cache the expiry event scalars for later processing.
+		 */
+		ab->afc_exp_info[pdev_id].is_afc_exp_valid = true;
+		ab->afc_exp_info[pdev_id].event_subtype = afc_info->event_subtype;
+		ab->afc_exp_info[pdev_id].req_id = afc_info->request_id;
+		ath12k_dbg(ab, ATH12K_DBG_AFC, "AFC expiry event received without ar\n");
+		return;
+	}
+
+	if (test_bit(WMI_SERVICE_NEW_AFC_FW_FRAGMENT_SUPPORT, ab->wmi_ab.svc_map) &&
+	    afc_info->total_frags) {
+		afc_info = ath12k_wmi_handle_afc_fragments(afc_info, ab, skb);
+		if (!afc_info)
+			return;
+	}
+
 	if (afc_info->event_type == ATH12K_AFC_EVENT_POWER_INFO)
 		ath12k_info(ab, "Received AFC Event  event_type (%d)",
 			    afc_info->event_type);
@@ -10953,20 +11364,6 @@ static void ath12k_wmi_afc_event(struct ath12k_base *ab,
 	    ath12k_wmi_handle_afc_power_info_hwbl_extn(ab, skb, afc_info))
 		return;
 #endif
-
-	pdev_id = afc_info->phy_id;
-	if (pdev_id >= ab->num_radios) {
-		ath12k_warn(ab, "Received AFC Event for Invalid phy id %d\n", pdev_id);
-		ath12k_free_afc_power_event_info(afc_info);
-		return;
-	}
-
-	ar = ab->pdevs[pdev_id].ar;
-	if (!ar && afc_info->event_type != ATH12K_AFC_EVENT_TIMER_EXPIRY) {
-		ath12k_warn(ab, "Failed to get ar for afc processing\n");
-		ath12k_free_afc_power_event_info(afc_info);
-		return;
-	}
 
 	switch (afc_info->event_type) {
 	case ATH12K_AFC_EVENT_POWER_INFO:
@@ -10984,20 +11381,12 @@ static void ath12k_wmi_afc_event(struct ath12k_base *ab,
 
 		break;
 	case ATH12K_AFC_EVENT_TIMER_EXPIRY:
-		if (ar) {
-			ar->afc.event_type = afc_info->event_type;
-			ar->afc.event_subtype = afc_info->event_subtype;
-			ar->afc.request_id = afc_info->request_id;
-			ret = ath12k_process_expiry_event(ar);
-			if (ret)
-				ath12k_warn(ab, "Failed to process expiry event\n");
-		} else {
-			ab->afc_exp_info[pdev_id].is_afc_exp_valid = true;
-			ab->afc_exp_info[pdev_id].event_subtype = afc_info->event_subtype;
-			ab->afc_exp_info[pdev_id].req_id = afc_info->request_id;
-			ath12k_dbg(ab, ATH12K_DBG_AFC,
-				   "AFC expiry event received without ar\n");
-		}
+		ar->afc.event_type = afc_info->event_type;
+		ar->afc.event_subtype = afc_info->event_subtype;
+		ar->afc.request_id = afc_info->request_id;
+		ret = ath12k_process_expiry_event(ar);
+		if (ret)
+			ath12k_warn(ab, "Failed to process expiry event\n");
 		break;
 	default:
 #ifdef CPTCFG_QCN_EXTN

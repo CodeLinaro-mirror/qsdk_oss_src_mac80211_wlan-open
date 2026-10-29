@@ -81,6 +81,11 @@ static inline s32 a_sle32_to_cpu(a_sle32 val)
 	return le32_to_cpu((__force __le32)val);
 }
 
+/* Bit fields within wmi_afc_event_meta_data.afc_event_meta_data */
+#define WMI_AFC_TOTAL_FRAGMENT		GENMASK(7, 0)
+#define WMI_AFC_CURRENT_FRAGMENT	GENMASK(15, 8)
+#define WMI_AFC_BLACKLIST_INDICATION	BIT(16)
+
 /* defines to set Packet extension values which can be 0 us, 8 usec or 16 usec */
 #define MAX_HE_NSS               8
 #define MAX_HE_MODULATION        8
@@ -2698,6 +2703,7 @@ enum wmi_tlv_tag {
 	WMI_TAG_MAPC_COTDMA_E2E_CONFIG = 0x05BE,
 	WMITLV_TAG_STRUC_wmi_tpc_pwr_breakdown_entry = 0x5DC,
 	WMITLV_TAG_STRUC_wmi_halphy_enhanced_stats_query_param = 0x5DD,
+	WMI_TAG_AFC_EVENT_META_DATA = 0x5C6,
 	WMI_TAG_MAX
 };
 
@@ -3009,6 +3015,9 @@ enum wmi_tlv_service {
 	/* Perform RSSI Accuracy computation when this service bit is set */
 	WMI_SERVICE_RSSI_DBADD_EWMA_MAXNF                = 528,
 
+	/* AFC fragmentation support */
+	WMI_SERVICE_NEW_AFC_FW_FRAGMENT_SUPPORT = 530,
+
 	WMI_MAX_EXT2_SERVICE,
 };
 
@@ -3233,6 +3242,7 @@ enum ath12k_peer_metadata_version {
  * @afc_disable_req_id_check: Bool to indicate if user wishes to disable AFC req id check in FW
  * @afc_indoor_support: Bool to indicate if indoor deployment is supported
  * @afc_outdoor_support: Bool to indicate if outdoor deployment is supported
+ * @afc_frag_support: Bool to indicate if host supports Fragmented AFC payload handling
  */
 struct ath12k_wmi_resource_config_arg {
 	u32 num_vdevs;
@@ -3320,6 +3330,8 @@ struct ath12k_wmi_resource_config_arg {
 	u32 hw_blocklist_chans_support;
 #endif
 	bool host_reo_mgmt_support;
+
+	bool afc_frag_support;
 };
 
 struct ath12k_wmi_init_cmd_arg {
@@ -3450,6 +3462,7 @@ struct wmi_ctrl_path_pmlo_telemetry_stats {
 #define WMI_RSRC_CFG_HOST_SVC_REO_MGMT_SUPPORT                  26
 #define WMI_RSRC_CFG_HOST_SVC_FLAG_CUMAC_CMD_SUPPORT_BIT        27
 #define WMI_RSRC_CFG_HOST_SVC_FLAG_NON_COUNTRY_SUPPORT_BIT      29
+#define WMI_RSRC_CFG_HOST_SVC_FLAG_AFC_FRAGMENT_SUPPORT_BIT     31
 
 struct ath12k_wmi_resource_config_params {
 	__le32 tlv_header;
@@ -9430,6 +9443,23 @@ struct wmi_afc_cmd_fixed_param {
 	__le32 pdev_id;
 	__le32 cmd_type;
 	__le32 serv_resp_format;
+} __packed;
+
+/**
+ * struct wmi_afc_event_meta_data - Fragmentation metadata TLV for WMI_AFC_EVENTID
+ *
+ * @tlv_header: TLV header (tag + length)
+ * @phy_id: PHY index this fragment belongs to
+ * @afc_event_meta_data: Packed fragment info
+ *   bits 7:0  - afc_event_total_fragment: total number of fragments
+ *   bits 15:8 - afc_event_current_fragment: 1-based index of this fragment
+ *   bit  16   - afc_event_blacklist_indication: more HW blacklist fragments expected
+ *   bits 31:17 - reserved
+ */
+struct wmi_afc_event_meta_data {
+	__le32 tlv_header;
+	__le32 phy_id;
+	__le32 afc_event_meta_data;
 } __packed;
 
 /**
