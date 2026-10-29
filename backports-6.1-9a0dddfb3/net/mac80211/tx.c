@@ -5691,11 +5691,13 @@ netdev_tx_t __ieee80211_subif_start_xmit_8023(struct sk_buff *skb,
 
 	rcu_read_lock();
 
-#ifdef CPTCFG_QCN_EXTN
+#ifdef CPTCFG_QCN_EXTN_MESH_SUPPORT
 	if (sdata->wdev.vap_submode == IEEE80211_EXTN_VAP_SUBMODE_ETH_OFFLOAD_MESH) {
 		if (mmeshsim) {
-			if (!ieee80211_rada_lookup_ra(vif, skb, mac_addr))
+			if (!ieee80211_rada_lookup_ra(vif, skb, mac_addr)) {
+				kfree_skb(skb);
 				goto out;
+			}
 		} else {
 			mhdr_extn = (struct meta_hdr_extn *)
 					(skb->data - sizeof(struct meta_hdr_extn));
