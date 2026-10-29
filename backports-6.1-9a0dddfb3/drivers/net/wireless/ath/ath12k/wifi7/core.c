@@ -247,7 +247,6 @@ static void ath12k_wifi7_notify_partner_chip_power_state(struct ath12k_base *ass
 const struct ath12k_cp_arch_ops ath12k_wifi7_cp_ops = {
 	.wsi_bypass_remove = ath12k_wifi7_wsi_bypass_remove,
 	.wsi_bypass_add    = ath12k_wifi7_wsi_bypass_add,
-	.en_ssr            = ath12k_core_send_fw_hang_cmd,
 	.notify_partner_chip_power_state = ath12k_wifi7_notify_partner_chip_power_state,
 };
 

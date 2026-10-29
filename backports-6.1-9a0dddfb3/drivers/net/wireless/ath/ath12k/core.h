@@ -4230,7 +4230,6 @@ int ath12k_wsi_bypass_precheck(struct ath12k_base *ab, unsigned int value,
 int ath12k_core_mlo_setup(struct ath12k_hw_group *ag);
 int ath12k_core_wsi_mlo_teardown_umac_reset(struct ath12k_base *ab);
 void ath12k_core_send_fw_hang_cmd(struct ath12k_base *ab, unsigned int value);
-void ath12k_core_en_ssr(struct ath12k_base *ab, unsigned int value);
 void ath12k_recovery_skip_partner_dump_collection(struct ath12k_base *ab);
 bool ath12k_core_bridge_link_allowed(struct ath12k_base *ab);
 
