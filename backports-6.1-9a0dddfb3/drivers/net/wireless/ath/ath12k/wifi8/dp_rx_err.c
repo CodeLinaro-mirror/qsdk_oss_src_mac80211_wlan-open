@@ -1591,8 +1591,12 @@ ath12k_wifi8_dp_process_reo_rx_err_packets(struct ath12k_dp *dp,
 									      napi,
 									      &prev_tlv);
 
-					if (drop)
+					if (drop) {
 						drop_reason = ATH_RX_NULL_Q_DESC;
+						DP_DEVICE_STATS_INC(dp,
+								    wbm_err.drop[WBM_ERR_DROP_NULL_Q_HANDLING_FAILED],
+								    1);
+					}
 				} else {
 					reason = WBM_ERR_DROP_REO_GENERIC;
 					DP_DEVICE_STATS_INC(dp, wbm_err.drop[reason], 1);
