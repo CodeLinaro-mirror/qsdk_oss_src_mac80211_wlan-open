@@ -170,9 +170,11 @@ int ath12k_wifi7_dp_ext_mon_filter(struct ath12k_pdev_dp *dp_pdev, struct sk_buf
 		/* Perform s/w peer check to filter targeted peer frames */
 		ret = ath12k_dp_ext_mon_filter_peer(wh, &tx_ext_mon_config->peer_list);
 		if (!ret)
-			return 0;
-		/* Perform Type filtering */
-		return ath12k_dp_ext_mon_filter_type(wh, &tx_ext_mon_config->fp);
+			/* Perform peer subtype filtering */
+			return ath12k_dp_ext_mon_filter_subtype(wh,
+								&tx_ext_mon_config->fpmo);
+		/* Perform subtype filtering */
+		return ath12k_dp_ext_mon_filter_subtype(wh, &tx_ext_mon_config->fp);
 	default:
 		return -EINVAL;
 	}
