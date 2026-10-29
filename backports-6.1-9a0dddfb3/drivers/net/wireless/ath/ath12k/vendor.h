@@ -369,4 +369,13 @@ struct ath12k_cotdma_e2e_entry {
 	 (submode) == QCA_WLAN_VENDOR_ATTR_VAP_SUBMODE_RAW_MODE_MESH)
 
 int ath12k_wifistats_send_nl_reply(struct ath12k_base *ab, struct sk_buff *skb);
+
+/**
+ * Convenience wrappers for nla_put used for REO_QUEUE_STATS
+ */
+#define REO_PUT_U8(skb, attr, val)  nla_put_u8((skb), (attr), (val))
+#define REO_PUT_U16(skb, attr, val) nla_put_u16((skb), (attr), (val))
+#define REO_PUT_U32(skb, attr, val) nla_put_u32((skb), (attr), (val))
+
 #endif
+

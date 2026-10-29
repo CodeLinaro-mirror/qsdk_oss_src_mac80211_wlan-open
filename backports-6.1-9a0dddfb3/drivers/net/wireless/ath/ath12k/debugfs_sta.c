@@ -624,6 +624,90 @@ static void ath12k_dbg_sta_reo_queue_stats_cb(struct ath12k_dp *dp, void *ctx,
 		    qs->bitmap.rx_bitmap_287_256);
 }
 
+/**
+ * ath12k_peer_reo_queue_stats_send_cmds() - Send REO GET_QUEUE_STATS for active TIDs
+ *
+ * Fire-and-forget: issues HAL_REO_CMD_GET_QUEUE_STATS for every active TID
+ * of @dp_peer that matches @tid_mask (0 = all active TIDs).  This is the
+ * common building block used by both the debugfs and telemetry paths.
+ *
+ * @ar:            ath12k radio
+ * @dp_peer:       DP peer
+ * @ctx_base:      base of per-TID context array; element [tid] is passed to @cb
+ * @ctx_elem_size: size of each context element
+ * @cb:            callback invoked for each TID's result
+ * @pending:       optional atomic counter incremented before each send and
+ *                 decremented on send failure; pass NULL for pure fire-and-forget
+ * @max_tid:       upper bound for TID loop; use ar->ab->hal.hal_params->num_tids
+ *                 for debugfs or ATH12K_DATA_TID_MAX for
+ *                 telemetry (data TIDs 0-7 only)
+ * @tid_mask:      bitmask of TIDs to query (0 = all active TIDs up to max_tid)
+ *
+ * Return: number of commands successfully issued.
+ */
+static int ath12k_peer_reo_queue_stats_send_cmds(struct ath12k *ar,
+						 struct ath12k_dp_peer *dp_peer,
+						 void *ctx_base,
+						 size_t ctx_elem_size,
+						 ath12k_dp_reo_cmd_cb cb,
+						 atomic_t *pending,
+						 u32 max_tid,
+						 u32 tid_mask)
+{
+	struct ath12k_hal_reo_cmd cmd;
+	int tid, issued = 0, ret;
+
+	for (tid = 0; tid < max_tid; tid++) {
+		struct ath12k_dp_rx_tid *rx_tid;
+
+		/* Skip TIDs not in the mask when a mask is specified */
+		if (tid_mask && !(tid_mask & BIT(tid)))
+			continue;
+
+		spin_lock_bh(&dp_peer->rx_tid_lock);
+		rx_tid = dp_peer->rx_tid[tid];
+		if (!rx_tid || !rx_tid->active || !rx_tid->paddr) {
+			spin_unlock_bh(&dp_peer->rx_tid_lock);
+			continue;
+		}
+
+		memset(&cmd, 0, sizeof(cmd));
+		cmd.addr_lo = lower_32_bits(rx_tid->paddr);
+		cmd.addr_hi = upper_32_bits(rx_tid->paddr);
+		cmd.flag    = HAL_REO_CMD_FLG_NEED_STATUS;
+
+		if (pending)
+			atomic_inc(pending);
+
+		/*
+		 * If ctx_base is NULL, pass rx_tid directly as context
+		 * (debugfs path); otherwise index into the caller's array
+		 * (telemetry path).
+		 */
+		ret = ath12k_dp_arch_reo_cmd_send(ar->ab->dp,
+						  ctx_base ?
+						  (u8 *)ctx_base + tid * ctx_elem_size :
+						  (void *)rx_tid,
+						  ctx_base ?
+						  ctx_elem_size : sizeof(*rx_tid),
+						  HAL_REO_CMD_GET_QUEUE_STATS,
+						  &cmd,
+						  cb);
+		spin_unlock_bh(&dp_peer->rx_tid_lock);
+
+		if (ret) {
+			if (pending)
+				atomic_dec(pending);
+			ath12k_warn(ar->ab,
+				    "reo stats cmd failed tid %d (%d)\n",
+				    tid, ret);
+			continue;
+		}
+		issued++;
+	}
+
+	return issued;
+}
 static ssize_t ath12k_dbg_sta_write_fetch_reo_ctx(struct file *file,
 					   const char __user *user_buf,
 					   size_t count, loff_t *ppos)
@@ -634,10 +718,8 @@ static ssize_t ath12k_dbg_sta_write_fetch_reo_ctx(struct file *file,
 	struct ath12k_link_sta *primary_arsta;
 	struct ath12k *ar;
 	struct ath12k_dp_peer *dp_peer;
-	struct ath12k_hal_reo_cmd cmd;
 	u32 tid_bitmap;
-	int ret, tid;
-	bool sent = false;
+	int ret, issued;
 
 	ret = kstrtou32_from_user(user_buf, count, 0, &tid_bitmap);
 	if (ret)
@@ -677,43 +759,21 @@ static ssize_t ath12k_dbg_sta_write_fetch_reo_ctx(struct file *file,
 		goto out;
 	}
 
-	for (tid = 0; tid < ar->ab->hal.hal_params->num_tids; tid++) {
-		struct ath12k_dp_rx_tid *rx_tid;
-
-		if (!(tid_bitmap & BIT(tid)))
-			continue;
-
-		spin_lock_bh(&dp_peer->rx_tid_lock);
-		rx_tid = dp_peer->rx_tid[tid];
-		if (!rx_tid || !rx_tid->active || !rx_tid->paddr) {
-			spin_unlock_bh(&dp_peer->rx_tid_lock);
-			continue;
-		}
-
-		memset(&cmd, 0, sizeof(cmd));
-		cmd.addr_lo = lower_32_bits(rx_tid->paddr);
-		cmd.addr_hi = upper_32_bits(rx_tid->paddr);
-		cmd.flag = HAL_REO_CMD_FLG_NEED_STATUS;
-
-		ret = ath12k_dp_arch_reo_cmd_send(ar->ab->dp, rx_tid,
-						  sizeof(*rx_tid),
-						  HAL_REO_CMD_GET_QUEUE_STATS,
-						  &cmd,
-						  ath12k_dbg_sta_reo_queue_stats_cb);
-		spin_unlock_bh(&dp_peer->rx_tid_lock);
-
-		if (ret) {
-			ath12k_warn(ar->ab,
-				    "failed reo get_queue_stats tid %d (%d)\n",
-				    tid, ret);
-			break;
-		}
-		sent = true;
-	}
+	/*
+	 * Use the common fire-and-forget API with ctx_base=NULL so that
+	 * rx_tid is passed directly as context to the callback
+	 *
+	 * Keep peer_hash_lock held across the REO command sending to ensure
+	 * dp_peer (obtained via hash lookup) remains valid throughout.
+	 */
+	issued = ath12k_peer_reo_queue_stats_send_cmds(ar, dp_peer,
+						       NULL, 0,
+						       ath12k_dbg_sta_reo_queue_stats_cb,
+						       NULL,
+						       ar->ab->hal.hal_params->num_tids,
+						       tid_bitmap);
 	spin_unlock_bh(&ah->dp_hw.peer_hash_lock);
-
-	if (!ret)
-		ret = sent ? count : -ENOENT;
+	ret = issued > 0 ? (int)count : -ENOENT;
 out:
 	mutex_unlock(&ah->hw_mutex);
 	wiphy_unlock(ah->hw->wiphy);
@@ -2518,3 +2578,179 @@ void ath12k_debugfs_htt_peer_stats_update(struct ath12k *ar,
 				       &iter);
 }
 EXPORT_SYMBOL(ath12k_debugfs_htt_peer_stats_update);
+
+static void ath12k_reo_stats_req_put(struct ath12k_reo_stats_req *req)
+{
+	if (refcount_dec_and_test(&req->refs))
+		kfree(req);
+}
+
+/**
+ * ath12k_telemetry_reo_queue_stats_cb() - Async callback for telemetry REO
+ *   queue stats collection.
+ *
+ * Called by the HAL REO command completion path when a
+ * HAL_REO_CMD_GET_QUEUE_STATS response arrives.  The @ctx pointer is a
+ * struct ath12k_telemetry_reo_tid_ctx allocated by the caller; it carries
+ * the per-TID output slot and the shared completion bookkeeping.
+ *
+ * On success the HAL queue-stats snapshot is copied into ctx->stats->qs and
+ * ctx->stats->valid is set to true.  The shared atomic counter is decremented;
+ * when it reaches zero the completion is signalled so the waiter can proceed.
+ */
+static void ath12k_telemetry_reo_queue_stats_cb(struct ath12k_dp *dp,
+						void *ctx,
+						struct hal_reo_status *status)
+{
+	struct ath12k_telemetry_reo_tid_ctx *tid_ctx = ctx;
+	struct ath12k_reo_stats_req *req = tid_ctx->req;
+	struct ath12k_reo_queue_stats *out = tid_ctx->stats;
+
+	/*
+	 * wifi8 hardware delivers two responses per GET_QUEUE_STATS command
+	 * when the queue has a 1K BlockAck window:
+	 *   1st: HAL_REO_GET_QUEUE_STATS_STATUS  (bits 0..287, to_follow_1k=1)
+	 *   2nd: HAL_REO_GET_QUEUE_1K_STATS_STATUS (bits 288..1023)
+	 * Identify the 2nd response by its REO status tag.
+	 */
+	if (ath12k_hal_rx_reo_1k_status(dp->ab, status)) {
+		/* Second response: 1K bitmap extension (bits 288..1023) */
+		if (status->uniform_hdr.cmd_status == HAL_REO_CMD_SUCCESS) {
+			out->qs_1k  = status->u.queue_1k_stats;
+			out->has_1k = true;
+		}
+		goto dec_and_signal;
+	}
+
+	/* First response: regular queue stats (bits 0..287) */
+	if (status->uniform_hdr.cmd_status == HAL_REO_CMD_SUCCESS) {
+		out->qs    = status->u.queue_stats;
+		out->tid   = tid_ctx->tid;
+		out->valid = true;
+	}
+
+	/*
+	 * Signal completion when this is the final response for this TID:
+	 *  - On failure the to_follow_1k field is unreliable, so treat the
+	 *    response as terminal and always decrement pending.
+	 *  - On success without a 1K follow-up, also decrement now.
+	 *  - On success WITH a 1K follow-up (to_follow_1k=1), defer to
+	 *    the 1K callback which will decrement pending.
+	 */
+	if (status->uniform_hdr.cmd_status != HAL_REO_CMD_SUCCESS ||
+	    !status->u.queue_stats.to_follow_1k)
+		goto dec_and_signal;
+	return;
+
+dec_and_signal:
+	/*
+	 * When pending reaches zero all HW callbacks have fired.
+	 * Signal the waiter (or nobody on the timeout path) and drop
+	 * the "all callbacks" reference.  The last of {waiter, callbacks}
+	 * to drop its reference will kfree req via refcount.
+	 */
+	if (atomic_dec_and_test(tid_ctx->pending)) {
+		complete(tid_ctx->done);
+		ath12k_reo_stats_req_put(req); /* drop all-callbacks ref */
+	}
+}
+
+/**
+ * ath12k_telemetry_get_peer_reo_queue_stats() - Collect per-TID REO queue
+ *   stats for a peer synchronously.
+ *
+ * Issues HAL_REO_CMD_GET_QUEUE_STATS for every active TID of @dp_peer on
+ * the radio @ar, waits up to 500 ms for all callbacks to fire, then returns
+ * the collected snapshots in @out (caller-allocated array of
+ * ATH12K_DATA_TID_MAX elements).
+ *
+ * Must be called with the wiphy lock held (lockdep_assert_wiphy).
+ * The lock is briefly released around the completion wait to avoid
+ * blocking other wiphy operations for up to 500 ms.
+ *
+ * Return: number of TIDs for which valid stats were collected (>= 0),
+ *         or a negative errno on fatal error.
+ */
+int ath12k_telemetry_get_peer_reo_queue_stats(struct ath12k *ar,
+					      struct ath12k_dp_peer *dp_peer,
+					      struct ath12k_reo_queue_stats *out,
+					      int out_count)
+{
+	struct ath12k_telemetry_reo_tid_ctx tid_ctx[ATH12K_DATA_TID_MAX];
+	struct ath12k_reo_stats_req *req;
+	int tid, issued = 0, valid = 0;
+
+	if (!ar || !dp_peer || !out || out_count < ATH12K_DATA_TID_MAX)
+		return -EINVAL;
+
+	/*
+	 * Allocate the request on the heap so that late callbacks after a
+	 * 500 ms timeout never access freed memory.  All callback-visible
+	 * state (pending, done, out[]) lives inside req and is freed by
+	 * either the waiter (normal path) or the last callback (timeout).
+	 */
+	req = kzalloc(sizeof(*req), GFP_KERNEL);
+	if (!req)
+		return -ENOMEM;
+
+	init_completion(&req->done);
+	atomic_set(&req->pending, 0);
+	/* refs=2: 1 for waiter + 1 for all outstanding callbacks */
+	refcount_set(&req->refs, 2);
+
+	/* Set up per-TID contexts */
+	for (tid = 0; tid < ATH12K_DATA_TID_MAX && tid < out_count; tid++) {
+		tid_ctx[tid].tid     = (u8)tid;
+		tid_ctx[tid].stats   = &req->out[tid];
+		tid_ctx[tid].pending = &req->pending;
+		tid_ctx[tid].done    = &req->done;
+		tid_ctx[tid].req     = req;
+	}
+
+	/* Use common fire-and-forget API to issue GET_QUEUE_STATS for all TIDs */
+	issued = ath12k_peer_reo_queue_stats_send_cmds(ar, dp_peer,
+						tid_ctx, sizeof(tid_ctx[0]),
+						ath12k_telemetry_reo_queue_stats_cb,
+						&req->pending,
+						ATH12K_DATA_TID_MAX, 0);
+
+	if (!issued) {
+		kfree(req);
+		return 0;
+	}
+
+	/*
+	 * Release wiphy_lock while waiting for the HW callbacks.
+	 * This avoids blocking wiphy operations (scan, association,
+	 * cfg80211 commands) for up to 500 ms.  The completion and
+	 * the stack-local tid_ctx/out arrays are safe to access
+	 * without the lock; no wiphy-protected state is touched
+	 * after re-acquiring it below.
+	 */
+	wiphy_unlock(ath12k_ar_to_hw(ar)->wiphy);
+	if (!wait_for_completion_timeout(&req->done, msecs_to_jiffies(500))) {
+		ath12k_warn(ar->ab,
+			    "telemetry reo stats: timeout waiting for %d callbacks\n",
+			    atomic_read(&req->pending));
+		/*
+		 * Timeout: drop the waiter reference and return 0.
+		 * Late callbacks will continue to fire; the last one
+		 * drops the all-callbacks reference and kfrees req.
+		 */
+		wiphy_lock(ath12k_ar_to_hw(ar)->wiphy);
+		ath12k_reo_stats_req_put(req); /* drop waiter ref */
+		return 0;
+	}
+	wiphy_lock(ath12k_ar_to_hw(ar)->wiphy);
+
+	/* Copy results and count valid TIDs in one pass */
+	for (tid = 0; tid < out_count && tid < ATH12K_DATA_TID_MAX; tid++) {
+		out[tid] = req->out[tid];
+		if (out[tid].valid)
+			valid++;
+	}
+
+	ath12k_reo_stats_req_put(req); /* drop waiter ref */
+	return valid;
+}
+EXPORT_SYMBOL(ath12k_telemetry_get_peer_reo_queue_stats);
