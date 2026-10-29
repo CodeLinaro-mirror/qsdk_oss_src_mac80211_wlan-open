@@ -3054,6 +3054,8 @@ struct ath12k_umac_reset_task;
  * @tasklet: Hi-priority tasklet per CPU
  * @csd: Per-CPU call_single_data for async SMP calls
  */
+struct ath12k_hw_group;
+
 struct ath12k_mlo_dp_umac_reset {
 	unsigned long task_map;                /* Bitmap tracking active tasks */
 	atomic_t request_chip;
@@ -3067,6 +3069,10 @@ struct ath12k_mlo_dp_umac_reset {
 	atomic_t task_id;
 	struct tasklet_struct tasklet[NR_CPUS];
 	call_single_data_t csd[NR_CPUS];
+
+	/* Fires if UMAC reset is not completed within ATH12K_UMAC_RESET_TIMEOUT_MS */
+	struct timer_list timeout_timer;
+	struct ath12k_hw_group *ag;
 };
 
 #define WSI_INVALID_ORDER	0xFF

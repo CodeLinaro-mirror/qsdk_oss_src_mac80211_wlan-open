@@ -120,6 +120,7 @@ enum htt_h2t_msg_type {
 #define ATH12K_HTT_UMAC_RESET_MSG_SHMEM_PRE_RESET_DONE_SET      BIT(0)
 #define ATH12K_HTT_UMAC_RESET_MSG_SHMEM_POST_RESET_START_DONE_SET BIT(1)
 #define ATH12K_HTT_UMAC_RESET_MSG_SHMEM_POST_RESET_COMPLETE_DONE BIT(2)
+#define ATH12K_HTT_UMAC_RESET_MSG_SHMEM_ABORT_RST 0xFFFFFFFF
 
 struct ath12k_dp_htt_umac_reset_recovery_msg_shmem_t {
         u32 magic_num;

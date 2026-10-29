@@ -6324,6 +6324,10 @@ void ath12k_core_trigger_partner_device_crash(struct ath12k_base *ab)
 			ath12k_info(ab, "sending fw_hang cmd to partner chipset(s)\n");
 			set_bit(ATH12K_FLAG_RECOVERY, &partner_ab->dev_flags);
 			partner_ab->qmi.num_radios = U8_MAX;
+			/* FW may be stuck in UMAC reset busy loop and unable to
+			 * read the WMI below; abort the reset first.
+			 */
+			ath12k_umac_reset_send_abort(partner_ab);
 			ath12k_wmi_force_fw_hang_cmd(partner_ab->pdevs[0].ar,
 					ATH12K_WMI_FW_HANG_ASSERT_TYPE,
 					ATH12K_WMI_FW_HANG_DELAY, true);
@@ -6884,6 +6888,11 @@ static struct ath12k_hw_group *ath12k_core_hw_group_alloc(struct ath12k_base *ab
 		tasklet_setup(&ag->mlo_umac_reset.tasklet[i],
 			      ath12k_umac_reset_tasklet_handler_percpu);
 	}
+
+	ag->mlo_umac_reset.ag = ag;
+	timer_setup(&ag->mlo_umac_reset.timeout_timer,
+		    ath12k_umac_reset_timeout_handler, 0);
+
 #ifdef CPTCFG_ATH12K_POWER_OPTIMIZATION
 	ath12k_global_ps_ctx.ag = ag;
 #endif

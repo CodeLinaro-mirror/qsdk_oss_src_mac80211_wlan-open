@@ -50,6 +50,8 @@ struct ath12k_umac_reset_task {
 	int bound_cpu_id;
 };
 
+#define ATH12K_UMAC_RESET_TIMEOUT_MS	500
+
 /* Macro to indicate task is not bound to any specific CPU */
 #define ATH12K_UMAC_RESET_CPU_UNBOUND -1
 
@@ -148,4 +150,14 @@ void ath12k_umac_reset_schedule_all_tasklets(struct ath12k_hw_group *ag);
  * - Clears MLO reset flags
  */
 void ath12k_umac_reset_fallback_cleanup(struct ath12k_base *ab);
+
+/**
+ * ath12k_umac_reset_send_abort - Ask FW to abort an ongoing UMAC reset
+ * @ab: Pointer to ath12k_base structure
+ *
+ * Writes the abort message to shared memory so that FW leaves its UMAC
+ * reset busy loop. No-op if UMAC reset is unsupported or not set up.
+ */
+void ath12k_umac_reset_send_abort(struct ath12k_base *ab);
+void ath12k_umac_reset_timeout_handler(struct timer_list *t);
 #endif /*ATH12K_UMAC_RESET_H*/
