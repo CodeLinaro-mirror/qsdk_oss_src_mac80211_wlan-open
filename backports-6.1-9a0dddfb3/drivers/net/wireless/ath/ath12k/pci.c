@@ -1694,6 +1694,7 @@ static void ath12k_pci_remove(struct pci_dev *pdev)
 
 	cancel_work_sync(&ab->reset_work);
 	cancel_work_sync(&ab->dump_work);
+	cancel_work_sync(&ab->restart_work);
 	ath12k_core_deinit(ab);
 
 qmi_fail:
