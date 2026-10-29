@@ -3368,6 +3368,9 @@ ath12k_dp_mon_tx_deliver_frame(struct ath12k_pdev_dp *dp_pdev,
 	};
 	int ext_mon_ret;
 
+	/* WAR for TX Flag Failure at mac80211, we assume that all tx is acked properly */
+	status.info->flags |= IEEE80211_TX_STAT_ACK;
+
 	if (!is_response_frame)
 		ath12k_dp_tx_mon_frame_trim_mic(dp_pdev, skb,
 						ppdu_info, user_idx);
