@@ -20538,12 +20538,16 @@ int ath12k_mac_mgmt_tx_wmi(struct ath12k *ar, struct ath12k_link_vif *arvif,
 	unsigned int mic_len;
 	bool mlo_params_valid;
 	bool link_agnostic;
+	bool mlme_status_code_valid = false;
 #ifdef CPTCFG_QCN_EXTN_MESH_SUPPORT
 	struct meta_hdr_s *mhdr;
 	bool encrypt = false;
 #endif
 	dma_addr_t paddr;
 	u8 frm_stype = FIELD_GET(IEEE80211_FCTL_STYPE, hdr->frame_control);
+	u8 csa_category = 0;
+	u8 csa_action = 0;
+	u16 mlme_status_code = 0;
 	int buf_id;
 	int ret;
 	u8 sta_addr[ETH_ALEN];
@@ -20684,6 +20688,16 @@ int ath12k_mac_mgmt_tx_wmi(struct ath12k *ar, struct ath12k_link_vif *arvif,
 		atomic_inc(&arvif->pending_deauth_disassoc_tx);
 	}
 
+	hdr = (struct ieee80211_hdr *)skb->data;
+	if (is_mlme)
+		mlme_status_code_valid =
+			ath12k_mlme_get_status_code(hdr, skb->len, &mlme_status_code);
+	else if (is_csa) {
+		mgmt = (struct ieee80211_mgmt *)hdr;
+		csa_category = mgmt->u.action.category;
+		csa_action = mgmt->u.action.u.chan_switch.action_code;
+	}
+
 	if (info->flags & IEEE80211_TX_CTL_TX_OFFCHAN)
 		ret = ath12k_wmi_offchan_mgmt_send(ar, arvif->vdev_id, buf_id, skb);
 	else
@@ -20700,23 +20714,19 @@ int ath12k_mac_mgmt_tx_wmi(struct ath12k *ar, struct ath12k_link_vif *arvif,
 	}
 
 	if (is_mlme) {
-		u16 code;
-
-		if (ath12k_mlme_get_status_code(hdr, skb->len, &code))
+		if (mlme_status_code_valid)
 			ath12k_dbg_level(ab, ATH12K_DBG_MLME, ATH12K_DBG_L0,
 					 "Transmit %s to STA %pM from %pM over WMI status_code %u\n",
 					 mgmt_frame_name[frm_stype], sta_addr,
-					 own_addr, code);
+					 own_addr, mlme_status_code);
 		else
 			ath12k_dbg_level(ab, ATH12K_DBG_MLME, ATH12K_DBG_L0,
 					 "Transmit %s to STA %pM from %pM over WMI\n",
 					 mgmt_frame_name[frm_stype], sta_addr, own_addr);
 	} else if (is_csa) {
-		mgmt = (struct ieee80211_mgmt *)hdr;
 		ath12k_dbg_level(ab, ATH12K_DBG_MLME, ATH12K_DBG_L1,
 				 "Transmit CSA action frame from %pM over WMI category %u action %u\n",
-				 own_addr, mgmt->u.action.category,
-				 mgmt->u.action.u.chan_switch.action_code);
+				 own_addr, csa_category, csa_action);
 	}
 	return 0;
 
