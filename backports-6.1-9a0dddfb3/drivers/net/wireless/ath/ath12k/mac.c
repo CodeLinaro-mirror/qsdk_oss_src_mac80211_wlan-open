@@ -10988,7 +10988,16 @@ skip_tpc_update:
 
 		if (info->mbssid_tx_vif) {
 			tx_ahvif = (void *)info->mbssid_tx_vif->drv_priv;
-			tx_arvif = tx_ahvif->link[info->mbssid_tx_vif_linkid];
+			tx_arvif = ath12k_get_arvif_from_link_id(
+					tx_ahvif, info->mbssid_tx_vif_linkid);
+			if (!tx_arvif) {
+				ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
+						 "defer vdev up %d: MBSSID TX link %u unavailable\n",
+						 arvif->vdev_id,
+						 info->mbssid_tx_vif_linkid);
+				goto skip_pending_tx_vdev_up;
+			}
+
 			params.tx_bssid = tx_arvif->bssid;
 			params.nontx_profile_idx = ahvif->vif->bss_conf.bssid_index;
 			params.nontx_profile_cnt = BIT(info->bssid_indicator);
