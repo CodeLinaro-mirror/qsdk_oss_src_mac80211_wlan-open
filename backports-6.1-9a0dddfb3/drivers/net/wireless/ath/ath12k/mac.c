@@ -5588,10 +5588,21 @@ static void ath12k_peer_assoc_h_phymode(struct ath12k *ar,
 				phymode = MODE_11AX_HE20_2G;
 		} else if (link_sta->vht_cap.vht_supported &&
 		    !ath12k_peer_assoc_h_vht_masked(vht_mcs_mask)) {
-			if (link_sta->bandwidth == IEEE80211_STA_RX_BW_40)
-				phymode = MODE_11AC_VHT40;
-			else
-				phymode = MODE_11AC_VHT20;
+#ifdef CPTCFG_QCN_EXTN
+			if (ieee80211_vht_11ng_enabled_extn(vif, band)) {
+				if (link_sta->bandwidth == IEEE80211_STA_RX_BW_40)
+					phymode = MODE_11AC_VHT40_2G;
+				else
+					phymode = MODE_11AC_VHT20_2G;
+			} else {
+#endif /* CPTCFG_QCN_EXTN */
+				if (link_sta->bandwidth == IEEE80211_STA_RX_BW_40)
+					phymode = MODE_11AC_VHT40;
+				else
+					phymode = MODE_11AC_VHT20;
+#ifdef CPTCFG_QCN_EXTN
+			}
+#endif
 		} else if (link_sta->ht_cap.ht_supported &&
 			   !ath12k_peer_assoc_h_ht_masked(ht_mcs_mask)) {
 			if (link_sta->bandwidth == IEEE80211_STA_RX_BW_40)

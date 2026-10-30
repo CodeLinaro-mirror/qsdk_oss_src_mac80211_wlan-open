@@ -1543,7 +1543,12 @@ static int ieee80211_put_preq_ies_band(struct sk_buff *skb,
 		break;
 	}
 
+#ifdef CPTCFG_QCN_EXTN
+	if (sband->vht_cap.vht_supported &&
+	    (have_80mhz || ieee80211_vht_11ng_enabled_extn(&sdata->vif, sband->band))) {
+#else
 	if (sband->vht_cap.vht_supported && have_80mhz) {
+#endif /* CPTCFG_QCN_EXTN */
 		u8 *pos;
 
 		if (skb_tailroom(skb) < 2 + sizeof(struct ieee80211_vht_cap))
