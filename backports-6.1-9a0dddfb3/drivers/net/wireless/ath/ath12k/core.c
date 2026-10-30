@@ -6748,7 +6748,7 @@ static struct ath12k_hw_group *ath12k_core_hw_group_alloc(struct ath12k_base *ab
 
 	ag->cumac_enabled = ab->hw_params->cumac_support;
 
-#ifdef CPTCFG_ATH12K_PRPL
+#if defined(CPTCFG_ATH12K_PRPL) || defined(PLATFORM_SDX)
 	ag->power_save_mode = false;
 #elif defined(CPTCFG_QCN_EXTN)
 	ag->power_save_mode = ath12k_cfg_get(ab, ATH12K_CFG_POWER_SAVE_MODE);
