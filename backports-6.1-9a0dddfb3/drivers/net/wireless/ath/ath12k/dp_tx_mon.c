@@ -113,8 +113,8 @@ ath12k_dp_mon_tx_setup_ppdu_desc(struct ath12k_pdev_dp *dp_pdev)
 		list_add_tail(&dp_pdev_tx_mon->tx_mon_ppdu_desc_pool[i]->list,
 			      &dp_pdev_tx_mon->tx_mon_ppdu_desc_free_list);
 	}
-	spin_unlock_bh(&dp_pdev_tx_mon->tx_mon_ppdu_desc_lock);
 	dp_pdev_tx_mon->tx_mon_ppdu_desc_initialized = true;
+	spin_unlock_bh(&dp_pdev_tx_mon->tx_mon_ppdu_desc_lock);
 
 	return 0;
 fail:
@@ -3802,6 +3802,11 @@ ath12k_dp_tx_mon_get_ppdu_desc(struct ath12k_pdev_mon_dp *dp_mon_pdev)
 		return NULL;
 
 	spin_lock_bh(&dp_pdev_tx_mon->tx_mon_ppdu_desc_lock);
+	if (!dp_pdev_tx_mon->tx_mon_ppdu_desc_initialized) {
+		spin_unlock_bh(&dp_pdev_tx_mon->tx_mon_ppdu_desc_lock);
+		return NULL;
+	}
+
 	ppdu_desc = list_first_entry_or_null
 			(&dp_pdev_tx_mon->tx_mon_ppdu_desc_free_list,
 			 struct ath12k_dp_mon_ppdu_desc, list);
