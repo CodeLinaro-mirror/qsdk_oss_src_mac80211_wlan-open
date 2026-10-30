@@ -2070,6 +2070,8 @@ enum hal_tx_latency_resolution {
 	HAL_TX_LATENCY_RESOLUTION_US_1024
 };
 
+#define HAL_TX_LATENCY_RESOLUTION	HAL_TX_LATENCY_RESOLUTION_US_128
+
 /* Register address to configure telemetry stats */
 #define HAL_TELEMETRY_PEER_CLK_CYCLE_ADDR		0xF10588
 #define HAL_TELEMETRY_PEER_CLK_CYCLE_DEFAULT_VAL	2097152
@@ -2191,6 +2193,7 @@ enum hal_tx_latency_resolution {
 #define HAL_TX_STREAM_STATS_CFG_DWORD5		(HAL_TX_STREAM_STATS_CFG_BASE + 0x14)
 
 #define HAL_TX_STREAM_STATS_CFG2_MCS_SEL		GENMASK(15, 14)
+#define HAL_TX_LAT_CFG2_LATENCY_THRESHOLD		GENMASK(15, 0)
 #define HAL_TX_LAT_CFG2_TS_MODE			GENMASK(17, 16)
 #define HAL_TX_LAT_CFG3_BIN0			GENMASK(15, 0)
 #define HAL_TX_LAT_CFG3_BIN1			GENMASK(31, 16)
@@ -2199,16 +2202,6 @@ enum hal_tx_latency_resolution {
 #define HAL_TX_LAT_CFG5_BIN4			GENMASK(15, 0)
 
 #define HAL_TX_LAT_HISTOGRAM_NUM_BINS		5
-
-/* Static latency histogram bin boundaries (in 128µs):
- *   bin[0] < 512, 512 <= bin[1] < 1024, 1024 <= bin[2] < 2048,
- *   2048 <= bin[3] < 4096, 4096 <= bin[4] < 8192, bin[5] >= 8192
- */
-#define HAL_TX_LATENCY_BIN0		4
-#define HAL_TX_LATENCY_BIN1		8
-#define HAL_TX_LATENCY_BIN2		16
-#define HAL_TX_LATENCY_BIN3		32
-#define HAL_TX_LATENCY_BIN4		64
 
 /* TX_STREAM_RATE_MCS_BIN_CFG banks 0-4
  * Each bank has 10 registers (stride 0x4), covering 5 UM groups × 2 regs each.
@@ -2224,19 +2217,23 @@ enum hal_tx_latency_resolution {
 #define HAL_TASC_MCS_BIN_CFG_UM_GROUPS			5
 #define HAL_TASC_MCS_BIN_CFG_SEL_MAX			3
 
-/* Static MCS bin values for TX stream rate stats:
+/* MCS bins for TX stream rate stats are described by the starting MCS of each
+ * bin.  The default bin boundaries are defined in dp_stats.c and passed to
+ * ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg() by the caller (dp_stream_stats.c):
  *   MCS 0-2  -> bin 0,  MCS 3-5  -> bin 1,  MCS 6-7  -> bin 2
  *   MCS 8-9  -> bin 3,  MCS 10-11 -> bin 4, MCS 12-13 -> bin 5
  *   MCS 14-15 -> bin 6, MCS 16-19 -> bin 7
- * Each register packs 10 MCS slots × 3 bits = 30 bits [29:0].
+ * Each register packs 10 MCS slots x 3 bits = 30 bits [29:0].
  */
-#define HAL_TASC_MCS_BIN_VAL_MCS0_9			0x1B489200
-#define HAL_TASC_MCS_BIN_VAL_MCS10_19			0x3FFF6B64
+#define HAL_TASC_MCS_BIN_NUM				8
+#define HAL_TASC_MCS_PER_REG				10
+#define HAL_TASC_MCS_BIN_BITS				3
 
 void ath12k_wifi8_hal_tasc_tx_stream_stats_cfg_mcs_sel(struct ath12k_base *ab,
 						       u8 cfg_sel);
 u32 ath12k_wifi8_hal_tasc_mcs_bin_cfg_base(u8 cfg);
-void ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg(struct ath12k_base *ab);
+void ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg(struct ath12k_base *ab,
+					  const u8 *mcs_bin_starts, u8 num_bins);
 
 #define HAL_TX_STREAM_STATS_BAND_CFG(n)	\
 	(HAL_TX_STREAM_STATS_BAND_CFG_BASE + 0x4 * (n))
@@ -2283,7 +2280,10 @@ void ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg(struct ath12k_base *ab);
 
 void ath12k_wifi8_hal_tasc_tx_latency_ts_mode_cfg(struct ath12k_base *ab,
 						  u8 mode);
-void ath12k_wifi8_hal_tasc_tx_latency_bin_cfg(struct ath12k_base *ab);
+void ath12k_wifi8_hal_tasc_tx_latency_threshold_cfg(struct ath12k_base *ab,
+						    u32 threshold);
+void ath12k_wifi8_hal_tasc_tx_latency_bin_cfg(struct ath12k_base *ab,
+					      u16 bins[HAL_TX_LAT_HISTOGRAM_NUM_BINS]);
 void ath12k_wifi8_hal_ce_dst_setup(struct ath12k_base *ab,
 				   struct hal_srng *srng, int ring_num);
 void ath12k_wifi8_hal_srng_dst_hw_init(struct ath12k_base *ab,
