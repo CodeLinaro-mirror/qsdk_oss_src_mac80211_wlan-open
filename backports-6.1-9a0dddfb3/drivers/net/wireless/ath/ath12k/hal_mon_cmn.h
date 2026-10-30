@@ -747,7 +747,7 @@ struct hal_rx_mon_ppdu_info {
 	u8 data_sequence_control_info_valid;
 	u8 ltf_size;
 	u8 rxpcu_filter_pass;
-	s8 rssi_db_per_chain_per_subband[HAL_RX_MAX_NSS][HAL_RX_MAX_SUBBANDS];
+	u8 rssi_db_per_chain_per_subband[HAL_RX_MAX_NSS][HAL_RX_MAX_SUBBANDS];
 	u8 num_users;
 	u8 addr1[ETH_ALEN];
 	u8 addr2[ETH_ALEN];
@@ -837,7 +837,7 @@ static inline u32 hal_rx_mon_get(const void *ptr, u32 offset, u32 mask, u8 lsb)
 		int _seg; \
 		for (_seg = 0; _seg < HAL_RX_MAX_SUBBANDS; _seg++) \
 			(ppdu_info)->rssi_db_per_chain_per_subband[(chain)][_seg] = \
-				(s8)_base[_seg]; \
+				_base[_seg]; \
 	} while (0)
 
 /* in the bitmap 0 indicates no puncturing and 1 indicate that sub channel is punctured */
