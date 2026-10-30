@@ -2468,6 +2468,7 @@ ath12k_dp_mon_link_peer_signal_stats(struct ath12k_pdev_dp *dp_pdev,
 	if (IS_VALID_RSSI(stats->rssi)) {
 		peer->max_rssi = max(peer->max_rssi, stats->rssi);
 		peer->min_rssi = min(peer->min_rssi, stats->rssi);
+		user_stats->rssi = stats->rssi;
 	}
 
 	if (ath12k_dp_rx_ppdu_stats_enabled(dp_pdev) &&

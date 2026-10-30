@@ -46,7 +46,8 @@ ath12k-y += core.o \
 	    dp_ext_desc.o \
 	    dp_me.o \
 	    me_hmmc.o \
-	    ath12k_notif.o
+	    ath12k_notif.o \
+	    ppdu_mon.o
 
 ifeq ($(CPTCFG_QCN_EXTN)$(CONFIG_KPROBES),yy)
 ath12k-y += qcn_extns/kprobe.o

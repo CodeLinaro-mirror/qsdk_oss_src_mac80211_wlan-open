@@ -49,6 +49,7 @@
 #include "event.h"
 #include "me.h"
 #include "me_hmmc.h"
+#include "ppdu_mon.h"
 
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 #include <ppe_ds_wlan.h>
@@ -1538,6 +1539,21 @@ struct ath12k_htt_peer_stats_ctx {
 	u8 peer_addr[ETH_ALEN];
 };
 #endif
+struct ath12k_arsta_rssi_mon {
+	s8 last_rssi;				/* Last measured RSSI in dBm */
+	u32 low_rssi_count;                     /* Consecutive low RSSI samples */
+	unsigned long first_low_jiffies;        /* Timestamp of first low RSSI */
+	struct ath12k_rssi_deauth_config *cfg;  /* Cached config pointer */
+};
+
+struct ath12k_rssi_mon_event {
+	struct ath12k_event event;
+	u16 aid;		/* AID at enqueue time — guards against MAC reuse */
+	u8 addr[ETH_ALEN];
+	s8 last_rssi;
+	s8 rssi_threshold;
+	bool is_mlo;
+};
 
 struct ath12k_link_sta {
 	struct ath12k_link_vif *arvif;
@@ -1595,6 +1611,7 @@ struct ath12k_link_sta {
 	bool is_multistream;
 	/* will be saved to use during recovery */
 	struct ieee80211_key_conf *keys[WMI_MAX_KEY_INDEX + 1];
+	struct ath12k_arsta_rssi_mon rssi_mon;
 #ifdef CPTCFG_ATH12K_CFR
 	struct ath12k_per_peer_cfr_capture cfr_capture;
 #endif
@@ -2330,6 +2347,12 @@ struct ath12k_tx_mon_ssr_stats {
 	u32 status_desc_drained;
 };
 
+struct ath12k_rssi_mon {
+	struct ath12k_ppdu_mon mon; /* must be first */
+	struct ath12k  *ar;
+	bool initialized;
+};
+
 struct ath12k {
 	struct ath12k_base *ab;
 	u8 pdev_idx;
@@ -2709,6 +2732,8 @@ struct ath12k {
 	u32 bcast_probe_rl_max_entries;
 	u32 bcast_probe_rl_window_ms;
 	struct ath12k_rf_path_ctx rf_path_ctx;
+	struct ath12k_rssi_mon rssi_mon;
+
 
 	/* Cached IGMP/MLD TID override value (0=disabled, 1-7=TID) */
 	u32 igmp_tid_override;

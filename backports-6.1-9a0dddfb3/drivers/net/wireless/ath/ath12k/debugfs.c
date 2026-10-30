@@ -32,6 +32,7 @@
 #include "mgmt_rx.h"
 #include "telemetry_agent_if.h"
 #include <linux/vmalloc.h>
+#include "ppdu_mon.h"
 
 #define SEGMENT_ID	GENMASK(1,0)
 #define CHRIP_ID	BIT(2)
@@ -4178,6 +4179,8 @@ void ath12k_debugfs_soc_create(struct ath12k_base *ab)
 	ath12k_fst_debugfs_init(ab);
 
 	ath12k_ce_stats_debugfs_init(ab);
+
+	ath12k_ppdu_mon_debugfs_global_init();
 }
 
 static ssize_t ath12k_write_wmi_ctrl_path_stats(struct file *file,
@@ -4661,6 +4664,8 @@ void ath12k_debugfs_soc_destroy(struct ath12k_base *ab)
 
 	if(!ab->debugfs_soc)
 		return;
+
+	ath12k_ppdu_mon_debugfs_global_deint();
 
 	debugfs_remove_recursive(ab->debugfs_soc);
 	ab->debugfs_soc = NULL;

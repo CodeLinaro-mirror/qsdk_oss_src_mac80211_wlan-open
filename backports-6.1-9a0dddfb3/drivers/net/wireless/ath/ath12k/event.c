@@ -69,13 +69,18 @@ void ath12k_event_queue_init(struct ath12k_event_queue *queue,
 void ath12k_event_queue_deinit(struct ath12k_event_queue *queue)
 {
 	struct llist_node *node;
+	struct ath12k_event *event, *tmp;
 
 	/* Cancel any pending work */
 	wiphy_work_cancel(queue->wiphy, &queue->work);
 
 	/* Drain any remaining events */
 	node = llist_del_all(&queue->head);
-	/* Events are embedded in peer structures, so no free needed */
+
+	llist_for_each_entry_safe(event, tmp, node, node) {
+		if (event->callback)
+			event->callback(queue, event);
+	}
 
 	/* Clear pointers to prevent accidental use */
 	queue->wiphy = NULL;
