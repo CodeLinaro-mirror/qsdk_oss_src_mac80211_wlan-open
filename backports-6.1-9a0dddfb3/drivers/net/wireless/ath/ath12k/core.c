@@ -8551,14 +8551,6 @@ ath12k_core_get_peer_metadata_ver(struct ath12k_base *ab)
 }
 EXPORT_SYMBOL(ath12k_core_get_peer_metadata_ver);
 
-void ath12k_core_en_ssr(struct ath12k_base *ab, unsigned int value)
-{
-	if (!ab->hw_params->cp_arch_ops || !ab->hw_params->cp_arch_ops->en_ssr)
-		return;
-
-	ab->hw_params->cp_arch_ops->en_ssr(ab, value);
-}
-
 bool ath12k_core_bridge_link_allowed(struct ath12k_base *ab)
 {
 	if (!ab || !ab->hw_params->cp_arch_ops ||

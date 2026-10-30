@@ -7466,6 +7466,7 @@ static void ath12k_qmi_driver_event_work(struct work_struct *work)
 					      event_work);
 	struct ath12k_qmi_driver_event *event;
 	struct ath12k_base *ab = qmi->ab;
+	struct ath12k_hw_group *ag = ab->ag;
 	bool is_ready = false;
 	int ret;
 
@@ -7503,8 +7504,8 @@ static void ath12k_qmi_driver_event_work(struct work_struct *work)
 		case ATH12K_QMI_EVENT_FW_READY:
 			clear_bit(ATH12K_FLAG_QMI_FAIL, &ab->dev_flags);
 			if (test_bit(ATH12K_FLAG_QMI_FW_READY_COMPLETE, &ab->dev_flags) ||
-			    (ath12k_check_erp_power_down(ab->ag) &&
-			    ath12k_hw_group_recovery_in_progress(ab->ag))) {
+			    (ath12k_check_erp_power_down(ag) &&
+			    ath12k_hw_group_recovery_in_progress(ag))) {
 				queue_work(ab->workqueue, &ab->restart_work);
 				break;
 			}
@@ -7519,7 +7520,7 @@ static void ath12k_qmi_driver_event_work(struct work_struct *work)
 			} else {
 				clear_bit(ATH12K_FLAG_CRASH_FLUSH, &ab->dev_flags);
 				clear_bit(ATH12K_FLAG_RECOVERY, &ab->dev_flags);
-				if (ath12k_check_erp_power_down(ab->ag)) {
+				if (ath12k_check_erp_power_down(ag)) {
 					ret = ath12k_hal_srng_init(ab);
 					if (ret)
 						break;
@@ -7533,8 +7534,8 @@ static void ath12k_qmi_driver_event_work(struct work_struct *work)
 				if (ret || !is_ready)
 					break;
 
-				ath12k_core_en_ssr(ab,
-						   ab->ag->user_selected_recovery_mode);
+				ath12k_core_send_fw_hang_cmd(ab,
+							ag->user_selected_recovery_mode);
 			}
 
 			break;
