@@ -29,6 +29,10 @@ ATOMIC_NOTIFIER_HEAD(ath12k_fse_update_notifier_chain);
 /* Export notifier chain for FSE listeners */
 EXPORT_SYMBOL_GPL(ath12k_fse_update_notifier_chain);
 
+struct atomic_notifier_head ath12k_vif_state_notifier_chain =
+		ATOMIC_NOTIFIER_INIT(ath12k_vif_state_notifier_chain);
+EXPORT_SYMBOL_GPL(ath12k_vif_state_notifier_chain);
+
 /**
  * ath12k_ppdu_notifier_call_chain - Dispatch PPDU event
  * @val: Event type (ATH12K_EVENT_PPDU_RX_COMPLETE or
@@ -198,3 +202,55 @@ void ath12k_ppdu_notify_ctx_deinit(struct wiphy *wiphy,
 	wiphy_work_flush(wiphy, &ctx->work);
 }
 EXPORT_SYMBOL(ath12k_ppdu_notify_ctx_deinit);
+
+/*
+ * Helper to construct and dispatch a VIF_STATE notifier event.
+ * Centralizes building of struct ath12k_vif_state_event so that
+ * vdev start/stop/restart paths can simply pass VIF and vdev_id.
+ */
+void ath12k_mac_dispatch_vif_state_event(struct ath12k_link_vif *arvif,
+					 enum ath12k_vif_op op)
+{
+	struct ath12k_vif_state_event ev = {};
+	struct ath12k_vif *ahvif = arvif->ahvif;
+	struct ath12k *ar = arvif->ar;
+	const char *vif_type_str;
+
+	ev.vif = ahvif->vif;
+	ev.vdev_id = arvif->vdev_id;
+	ev.op = op;
+	ether_addr_copy(ev.bssid, arvif->bssid);
+
+	if (arvif->chanctx.def.chan) {
+		ev.freq = arvif->chanctx.def.chan->center_freq;
+		ev.band = arvif->chanctx.def.chan->band;
+	} else {
+		ev.freq = 0;
+		ev.band = NUM_NL80211_BANDS; /* channel not available */
+	}
+
+	switch (ev.vif->type) {
+	case NL80211_IFTYPE_MESH_POINT:
+		vif_type_str = "mesh";
+		break;
+	case NL80211_IFTYPE_MONITOR:
+		vif_type_str = "monitor";
+		break;
+	case NL80211_IFTYPE_AP:
+		vif_type_str = "ap";
+		break;
+	case NL80211_IFTYPE_STATION:
+		vif_type_str = "sta";
+		break;
+	default:
+		vif_type_str = "other";
+		break;
+	}
+
+	ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
+		   "[radio_idx : %u] dispatch vdev %d op %u freq %u vif_type %s\n",
+		   ar->radio_idx, ev.vdev_id, ev.op, ev.freq, vif_type_str);
+
+	atomic_notifier_call_chain(&ath12k_vif_state_notifier_chain,
+				   ATH12K_EVENT_VIF_STATE, &ev);
+}

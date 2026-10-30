@@ -58,6 +58,7 @@
 #endif /* CPTCFG_QCN_EXTN */
 #include "mgmt_rx.h"
 #include "ranging.h"
+#include "ath12k_notif.h"
 #ifdef CPTCFG_QCN_EXTN
 #include "qcn_extns/vendor_extn.h"
 #endif
@@ -2519,6 +2520,9 @@ int ath12k_mac_vdev_stop(struct ath12k_link_vif *arvif)
 #ifdef CPTCFG_QCN_EXTN
 	ath12k_dp_ipa_vif_notify(arvif, false, false);
 #endif /* CPTCFG_QCN_EXTN */
+
+	ath12k_mac_dispatch_vif_state_event(arvif, ATH12K_VIF_OP_STOP);
+
 	return 0;
 err:
 	return ret;
@@ -25421,6 +25425,10 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 	ath12k_dp_ipa_vif_notify(arvif, restart, true);
 #endif /* CPTCFG_QCN_EXTN */
 
+	/* Notify external listeners */
+	ath12k_mac_dispatch_vif_state_event(arvif,
+					    restart ? ATH12K_VIF_OP_RESTART
+						 : ATH12K_VIF_OP_START);
 	return 0;
 }
 
