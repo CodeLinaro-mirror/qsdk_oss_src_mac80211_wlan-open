@@ -4616,11 +4616,18 @@ ath12k_dp_ext_mon_subtype_check(struct ath12k_ext_mon_pkt_config *config,
 			return 0;
 		break;
 
-	case ATH12K_EXT_MON_FRAME_DATA:
-		if ((is_mcast && (filter & FILTER_DATA_MCAST)) ||
+	case ATH12K_EXT_MON_FRAME_DATA: {
+		bool is_null = (sub_type == (IEEE80211_STYPE_NULLFUNC >>
+					     ATH12K_FC0_SUBTYPE_SHIFT) ||
+				sub_type == (IEEE80211_STYPE_QOS_NULLFUNC >>
+					     ATH12K_FC0_SUBTYPE_SHIFT));
+
+		if ((is_null && (filter & FILTER_DATA_NULL)) ||
+		    (is_mcast && (filter & FILTER_DATA_MCAST)) ||
 		    (!is_mcast && (filter & FILTER_DATA_UCAST)))
 			return 0;
 		break;
+	}
 	}
 
 	return -EINVAL; /* Failure - filter out the frame */
