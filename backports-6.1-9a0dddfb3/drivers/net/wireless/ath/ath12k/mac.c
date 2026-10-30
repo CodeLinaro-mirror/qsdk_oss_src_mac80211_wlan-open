@@ -2446,6 +2446,8 @@ int ath12k_mac_vdev_stop(struct ath12k_link_vif *arvif)
 			ath12k_info(ar->ab, "[radio_idx : %u] Failed wait to get peer delete all resp:%d cleanup peers\n",
 				    ar->radio_idx, arvif->vdev_id);
 			ath12k_peer_cleanup(ar, arvif->vdev_id);
+		} else {
+			ar->num_peers -= arvif->num_peers;
 		}
 		/* Per vif num_peers will have count of station which are not
 		 * deleted through individual peer delete.
@@ -18107,6 +18109,7 @@ ath12k_mac_link_reconfig_sta_links(struct ieee80211_hw *hw,
 		if (sta->mlo) {
 			u32 hw_link_bmap = ahsta->mlo_hw_link_id_bitmap;
 			char link_addr[ETH_ALEN];
+			bool peer_del_all;
 
 			/* TODO: revisit update hw_link_bmap for uhr reconf use cases. */
 			memcpy(link_addr, arsta->addr, ETH_ALEN);
@@ -18122,10 +18125,13 @@ ath12k_mac_link_reconfig_sta_links(struct ieee80211_hw *hw,
 					    "Failed to remove ml station: %pM for VDEV: %d\n",
 					    link_addr, arvif->vdev_id);
 
-			ar->num_peers--;
-			arvif->num_peers--;
-			ath12k_mac_station_post_remove(ar, arvif, link_addr,
-						       ahsta, link_id);
+			peer_del_all = ar->ab->hw_params->peer_del_all_support;
+			if (!(peer_del_all && arvif->peer_del_all_enable)) {
+				ar->num_peers--;
+				arvif->num_peers--;
+				ath12k_mac_station_post_remove(ar, arvif, link_addr,
+							       ahsta, link_id);
+			}
 		}
 	}
 
