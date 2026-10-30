@@ -27437,7 +27437,7 @@ static int ath12k_mac_get_link_idx_for_bridge(struct ieee80211_hw *hw,
 			ar2++;
 			adj_device1 = wsi_info->adj_chip_idxs[0];
 			adj_device2 = wsi_info->adj_chip_idxs[1];
-			for (int j = 0; j < ah->num_radio - i; j++, ar2++) {
+			for (int j = 0; j < ah->num_radio - i - 1; j++, ar2++) {
 				if (!ar2)
 					continue;
 				adj_wsi_info = ath12k_core_get_current_wsi_info(ar2->ab);
