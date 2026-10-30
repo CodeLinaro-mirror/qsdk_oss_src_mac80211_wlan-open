@@ -3942,6 +3942,9 @@ static void ath12k_mac_handle_peer_event(struct ath12k_vif *ahvif,
 
 		ath12k_mac_report_low_ack_wrapper(ath12k_dp_link_peer_get_sta(peer),
 						  ATH12K_REPORT_RSSI_ALL);
+
+		peer->rssi_mon.low_rssi_count = 0;
+		peer->rssi_mon.first_low_jiffies = 0;
 	}
 }
 
@@ -3951,7 +3954,7 @@ void ath12k_mac_peer_event_callback(struct ath12k_event_queue *queue,
 	struct ath12k_vif *ahvif = queue->priv;
 	struct ath12k_peer_event *peer_event =
 				container_of(event, struct ath12k_peer_event, common);
-	struct ath12k_dp_link_peer *peer;
+	struct ath12k_dp_link_peer *peer = NULL;
 	struct ath12k *ar;
 	struct ath12k_link_vif *arvif;
 	int flags;
@@ -3968,8 +3971,6 @@ void ath12k_mac_peer_event_callback(struct ath12k_event_queue *queue,
 	}
 	ar = arvif->ar;
 
-	peer = ath12k_dp_link_peer_find_by_peerid_index(ar->ab->dp, &ar->dp,
-							peer_event->peer_id);
 	if (!peer) {
 		rcu_read_unlock();
 		/* Peer was deleted, skip event */
