@@ -377,6 +377,7 @@ static void ath12k_wifi8_dp_umac_deinit(struct ath12k_dp *dp)
 	ath12k_wifi8_dp_telemetry_deinit(dp);
 	ath12k_dp_pn_counter_page_free(dp->dp_hw_grp);
 	ath12k_wifi8_dp_tx_pool_destroy(dp->dp_hw_grp);
+	ath12k_wifi8_dp_stream_ctx_free(dp_hw_group_wifi8);
 	ath12k_dp_ast_table_deinit(dp->dp_hw_grp);
 	ath12k_dp_ast_table_free(dp->dp_hw_grp);
 
@@ -783,6 +784,13 @@ static int ath12k_wifi8_dp_umac_init(struct ath12k_dp *dp)
 	if (ret) {
 		ath12k_warn(ab, "dp pool create for queues failed %d\n", ret);
 		goto fail_pn_counter_page_free;
+	}
+
+	ret = ath12k_wifi8_dp_stream_ctx_alloc(dp_hw_group_wifi8);
+	if (ret) {
+		ath12k_warn(ab, "failed to allocate wifi8 Stream context: %d\n",
+			    ret);
+		goto fail_pool_destroy;
 	}
 
 	ret = ath12k_wifi8_dp_tx_congestion_control_init(dp);
@@ -1858,6 +1866,9 @@ static struct ath12k_dp_arch_ops ath12k_wifi8_dp_arch_ops = {
 	.peer_rx_tid_reo_update_for_smd = ath12k_wifi8_peer_rx_tid_reo_update_for_smd,
 	.dp_peer_fetch_smd_ctx = ath12k_wifi8_fetch_smd_ctx,
 	.dp_qos_queue_setup = ath12k_wifi8_qos_queue_setup,
+	.dp_sdwf_stream_alloc = ath12k_wifi8_dp_sdwf_stream_alloc,
+	.dp_tx_stream_get_latency_stats = ath12k_wifi8_dp_tx_stream_get_latency_stats,
+	.dp_tx_stream_get_rate_stats = ath12k_wifi8_dp_tx_stream_get_rate_stats,
 	.peer_tx_tid_update_for_smd = ath12k_wifi8_peer_tx_tid_update_for_smd,
 	.dump_svc_sorted_list = ath12k_wifi8_dp_tx_dump_svc_sorted_list,
 	.update_tx_msdu_flow = ath12k_wifi8_dp_tx_update_msdu_flow,

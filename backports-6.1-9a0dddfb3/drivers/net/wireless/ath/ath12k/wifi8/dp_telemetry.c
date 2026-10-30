@@ -9,6 +9,7 @@
 #include "../dp_peer.h"
 #include "dp.h"
 #include "hal.h"
+#include "dp_stream_stats.h"
 #include "dp_telemetry.h"
 
 static struct ath12k_dp_peer *
@@ -751,7 +752,9 @@ next_rx_desc:
 }
 
 static void
-ath12k_wifi8_dp_process_tx_latency_stats(struct tx_stream_latency_stats_desc *desc)
+ath12k_wifi8_dp_process_tx_latency_stats(struct ath12k_dp_hw_group *dp_hw_grp,
+					 u16 stream_id,
+					 struct tx_stream_latency_stats_desc *desc)
 {
 	struct ath12k_dp_tx_stream_latency_stat stat = {};
 	struct ath12k_dp_tx_stream_latency_band_stat *b_stat;
@@ -789,10 +792,14 @@ ath12k_wifi8_dp_process_tx_latency_stats(struct tx_stream_latency_stats_desc *de
 	stat.latency_sla_breach    = !!(info67 & TX_STREAM_LAT_INFO67_LATENCY_SLA_BREACH);
 	stat.percentile_sla_breach =
 		!!(info67 & TX_STREAM_LAT_INFO67_PERCENTILE_SLA_BREACH);
+
+	ath12k_wifi8_dp_stream_update_tx_lat_stats(dp_hw_grp, stream_id, &stat);
 }
 
 static void
-ath12k_wifi8_dp_process_tx_rate_stats(struct tx_stream_rate_stats_desc *desc)
+ath12k_wifi8_dp_process_tx_rate_stats(struct ath12k_dp_hw_group *dp_hw_grp,
+				      u16 stream_id,
+				      struct tx_stream_rate_stats_desc *desc)
 {
 	struct ath12k_dp_tx_stream_rate_stat stat = {};
 	struct ath12k_dp_tx_stream_rate_band_stat *b_stat;
@@ -861,6 +868,8 @@ ath12k_wifi8_dp_process_tx_rate_stats(struct tx_stream_rate_stats_desc *desc)
 		!!(info88 & TX_STREAM_RATE_INFO88_DROP_PCT_SLA_BREACH);
 	stat.error_pct_sla_breach =
 		!!(info88 & TX_STREAM_RATE_INFO88_ERROR_PCT_SLA_BREACH);
+
+	ath12k_wifi8_dp_stream_update_tx_rate_stats(dp_hw_grp, stream_id, &stat);
 }
 
 int ath12k_wifi8_dp_process_tx_stream_telemetry(struct ath12k_dp *dp, int budget)
@@ -908,10 +917,12 @@ int ath12k_wifi8_dp_process_tx_stream_telemetry(struct ath12k_dp *dp, int budget
 			   stream_id, num_windows, type, ring_id, looping_count);
 
 		if (type == HAL_TX_STREAM_SIGNATURE_LATENCY_STATS)
-			ath12k_wifi8_dp_process_tx_latency_stats(
-				(struct tx_stream_latency_stats_desc *)tx_desc);
+			ath12k_wifi8_dp_process_tx_latency_stats
+				(dp->dp_hw_grp, stream_id,
+				 (struct tx_stream_latency_stats_desc *)tx_desc);
 		else if (type == HAL_TX_STREAM_SIGNATURE_RATE_STATS)
-			ath12k_wifi8_dp_process_tx_rate_stats(
+			ath12k_wifi8_dp_process_tx_rate_stats
+				(dp->dp_hw_grp, stream_id,
 				(struct tx_stream_rate_stats_desc *)tx_desc);
 
 next_tx_desc:
