@@ -1397,7 +1397,7 @@ static int ath12k_spectral_pull_summary(struct ath12k *ar,
 
 	memcpy(&report->meta, meta, sizeof(*meta));
 
-	ath12k_dbg(ar->ab, ATH12K_DBG_SPECTRAL,
+	ath12k_dbg_level(ar->ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L1,
 		   "spectral summary: ts=%u agc_gain=%u ob_flag=%u grp_idx=%u rf_sat=%u inb_pwr_db=%u false_scan=%u det_id=%u pri80=%u peak_idx=%d peak_mag=%u gain_chg=%u blanking=%u\n",
 		   report->timestamp, report->agc_total_gain,
 		   report->out_of_band_flag, report->grp_idx,
@@ -1444,7 +1444,7 @@ static int ath12k_spectral_pull_search(struct ath12k *ar,
 	report->rel_pwr_db = FIELD_GET(SPECTRAL_FFT_REPORT_INFO2_REL_PWR_DB,
 				       __le32_to_cpu(search->info2));
 
-	ath12k_dbg(ar->ab, ATH12K_DBG_SPECTRAL,
+	ath12k_dbg_level(ar->ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L2,
 		   "spectral fft report: ts=%u det_id=%u fft_num=%u radar_check=%u peak_sidx=%d chn_idx=%u base_pwr_db=%u total_gain_db=%u num_str_bins=%u peak_mag=%d avgpwr_db=%u relpwr_db=%u\n",
 		   report->timestamp, report->detector_id, report->fft_count,
 		   report->radar_check, report->peak_idx, report->chain_idx,
@@ -1681,21 +1681,22 @@ static int ath12k_spectral_fill_fft_sample(struct ath12k *ar,
 		ath12k_spectral_chwidth_to_nl(ar->spectral.ch_width);
 	fft_sample->fft_width = ATH12K_SPECTRAL_BIN_SIZE;
 	memcpy(fft_sample->macaddr, ar->mac_addr, sizeof(fft_sample->macaddr));
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL, "spectral fft: ar->mac_addr=%pM\n",
-		   ar->mac_addr);
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
+			 "spectral fft: ar->mac_addr=%pM\n", ar->mac_addr);
 
 	ath12k_spectral_parse_fft(fft_sample->data, fft_report->bins, num_bins,
 				  ab->hw_params->spectral.fft_bin_sz,
 				  ar->spectral.params[ar->spectral.mode].scan_pwr_format);
 
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL,
-		   "spectral fft bins: num_bins=%d fft_size=%u\n", num_bins,
-		   ar->spectral.params[ar->spectral.mode].scan_fft_size);
-	if (ath12k_debug_mask & ATH12K_DBG_SPECTRAL)
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
+			 "spectral fft bins: num_bins=%d fft_size=%u\n", num_bins,
+			 ar->spectral.params[ar->spectral.mode].scan_fft_size);
+	if ((ath12k_debug_mask & ATH12K_DBG_SPECTRAL) &&
+	    ath12k_debug_mask_level >= ATH12K_DBG_L3)
 		print_hex_dump(KERN_DEBUG, "fft bins: ", DUMP_PREFIX_OFFSET, 16, 1,
 			       fft_sample->data, num_bins, false);
 
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL,
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L2,
 		   "fft_sample: pri_freq=%u cfreq1=%u cfreq2=%u sscan_cfreq1=%u sscan_cfreq2=%u bins=%u mode=%u op_bw=%u sscan_bw=%u start_freq=%u end_freq=%u rssi=%u nf=%d macaddr=%pM\n",
 		   be32_to_cpu(fft_sample->pri_freq),
 		   be32_to_cpu(fft_sample->cfreq1),
@@ -1801,7 +1802,7 @@ int ath12k_spectral_process_fft(struct ath12k *ar,
 			ar, bin_len, ar->spectral.params[ar->spectral.mode].scan_rpt_mode,
 			&fft_bin_size);
 
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL,
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
 		   "spectral fft hdr: fft_timestamp=0x%x hdr_len=%d(dwords) tag=0x%x sig=0x%x payload_len=%d total_len=%zu bin_len=%d bin_sz=%zu num_bins=%d\n",
 		   __le32_to_cpu(fft_report->timestamp),
 		   tlv_len / ATH12K_SPECTRAL_DWORD_SIZE,
@@ -2048,7 +2049,7 @@ static int ath12k_spectral_process_data(struct ath12k *ar,
 		goto err;
 	}
 
-	ath12k_dbg(ab, ATH12K_DBG_SPECTRAL,
+	ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
 		   "spectral process data: data_len=%u ch_width=%u pri20_freq=%u cfreq1=%u\n",
 		   data_len, ar->spectral.ch_width,
 		   ar->spectral.pri20_freq, ar->spectral.sscan_cfreq1);
@@ -2151,9 +2152,10 @@ static int ath12k_spectral_process_data(struct ath12k *ar,
 				break;
 			}
 
-			ath12k_dbg(ab, ATH12K_DBG_SPECTRAL,
-				   "spectral fft tlv: len=%d\n", tlv_len);
-			if (ath12k_debug_mask & ATH12K_DBG_SPECTRAL)
+			ath12k_dbg_level(ab, ATH12K_DBG_SPECTRAL, ATH12K_DBG_L3,
+					 "spectral fft tlv: len=%d\n", tlv_len);
+			if ((ath12k_debug_mask & ATH12K_DBG_SPECTRAL) &&
+			    ath12k_debug_mask_level >= ATH12K_DBG_L3)
 				print_hex_dump(KERN_DEBUG, "fft tlv: ",
 					       DUMP_PREFIX_OFFSET, 16, 1, tlv,
 					       sizeof(*tlv) + tlv_len, false);
