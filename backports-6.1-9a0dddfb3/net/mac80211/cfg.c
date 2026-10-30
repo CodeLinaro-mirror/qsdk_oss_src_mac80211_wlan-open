@@ -4271,7 +4271,7 @@ static int ieee80211_set_tx_power(struct wiphy *wiphy,
 		break;
 	case NL80211_TX_POWER_LIMITED:
 	case NL80211_TX_POWER_FIXED:
-		if (mbm < 0 || (mbm % 100))
+		if (mbm % 100)
 			return -EOPNOTSUPP;
 		user_power_level = MBM_TO_DBM(mbm);
 		break;

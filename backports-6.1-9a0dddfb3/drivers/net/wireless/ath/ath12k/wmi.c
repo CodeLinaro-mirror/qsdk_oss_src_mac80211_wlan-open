@@ -15138,7 +15138,7 @@ ath12k_wmi_fw_pdev_base_stats_dump(const struct ath12k_fw_stats_pdev *pdev,
 
 	len += scnprintf(buf + len, buf_len - len, "%30s %10d\n",
 			"Channel noise floor", pdev->ch_noise_floor);
-	len += scnprintf(buf + len, buf_len - len, "%30s %10u\n",
+	len += scnprintf(buf + len, buf_len - len, "%30s %10d\n",
 			"Channel TX power", pdev->chan_tx_power);
 	len += scnprintf(buf + len, buf_len - len, "%30s %10u\n",
 			"TX frame count", pdev->tx_frame_count);
@@ -15394,7 +15394,7 @@ ath12k_wmi_pull_pdev_stats_base(const struct ath12k_wmi_pdev_base_stats_params *
 	dst->rx_clear_count = __le32_to_cpu(src->rx_clear_count);
 	dst->cycle_count = __le32_to_cpu(src->cycle_count);
 	dst->phy_err_count = __le32_to_cpu(src->phy_err_count);
-	dst->chan_tx_power = __le32_to_cpu(src->chan_tx_pwr);
+	dst->chan_tx_power = (s32)__le32_to_cpu(src->chan_tx_pwr);
 }
 
 static void
