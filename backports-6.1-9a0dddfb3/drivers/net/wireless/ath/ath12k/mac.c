@@ -14595,15 +14595,21 @@ void ath12k_mac_parse_tx_pwr_env(struct ath12k *ar,
 	struct ath12k_reg_tpc_power_info *tpc_info = &arvif->reg_tpc_info;
 	struct ieee80211_parsed_tpe_eirp *local_non_psd, *reg_non_psd, *additional_non_psd;
 	struct ieee80211_parsed_tpe_psd *local_psd, *reg_psd, *additional_psd;
-	struct ieee80211_parsed_tpe *tpe = &bss_conf->tpe;
+	struct ieee80211_parsed_tpe *tpe;
 	enum wmi_reg_6g_client_type client_type;
 	struct ath12k_base *ab = ar->ab;
 	bool psd_valid, non_psd_valid;
+	enum ieee80211_ap_reg_power root_ap_power_type;
 	int i;
-	enum ieee80211_ap_reg_power root_ap_power_type = bss_conf->power_type;
 	bool is_afc_power_event_received = ar->afc.is_6ghz_afc_power_event_received;
 
 	memset(tpc_info, 0, sizeof(*tpc_info));
+
+	if (!bss_conf)
+		return;
+
+	tpe = &bss_conf->tpe;
+	root_ap_power_type = bss_conf->power_type;
 
 	if (root_ap_power_type != IEEE80211_REG_SP_AP) {
 		ath12k_dbg_level(ab, ATH12K_DBG_MAC, ATH12K_DBG_L3,
@@ -18140,7 +18146,7 @@ int ath12k_mac_op_change_sta_links(struct ieee80211_hw *hw,
 	struct ath12k *ar, *tmp_ar;
 	u16 removed_link_map;
 	u8 link_id, tmp_link_id, pri_link_id;
-	int ret, assoc_status, result;
+	int ret = 0, assoc_status, result;
 	bool bitmap_flag = 0;
 	void *dp_peer = ath12k_sta_get_dp_peer_wiphy_locked(hw->wiphy, ahsta);
 
