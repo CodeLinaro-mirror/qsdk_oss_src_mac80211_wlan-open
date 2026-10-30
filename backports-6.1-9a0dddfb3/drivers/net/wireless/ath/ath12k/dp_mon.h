@@ -2139,21 +2139,33 @@ ath12k_dp_ext_mon_find_mon_vdev_id(struct ath12k_pdev_dp *dp_pdev)
 	struct ath12k_link_vif *arvif;
 	struct ieee80211_vif *vif;
 	struct wireless_dev *wdev;
+	u32 vdev_id;
 
+	spin_lock_bh(&dp_pdev->ar->data_lock);
 	list_for_each_entry(arvif, &dp_pdev->ar->arvifs, list) {
 		if (!arvif->is_started)
 			continue;
-		if (arvif->ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR)
-			return arvif->vdev_id;
+		if (!arvif->ahvif)
+			continue;
+
+		if (arvif->ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR) {
+			vdev_id = arvif->vdev_id;
+			spin_unlock_bh(&dp_pdev->ar->data_lock);
+			return vdev_id;
+		}
 		vif = ath12k_ahvif_to_vif(arvif->ahvif);
 		wdev = ieee80211_vif_to_wdev(vif);
 		/*
 		 * Scan-radio vdevs also support NRP WMI commands;
 		 * firmware handles them identically to monitor vdevs.
 		 */
-		if (wdev_is_scan_radio(wdev))
-			return arvif->vdev_id;
+		if (wdev_is_scan_radio(wdev)) {
+			vdev_id = arvif->vdev_id;
+			spin_unlock_bh(&dp_pdev->ar->data_lock);
+			return vdev_id;
+		}
 	}
+	spin_unlock_bh(&dp_pdev->ar->data_lock);
 	return -1;
 }
 
