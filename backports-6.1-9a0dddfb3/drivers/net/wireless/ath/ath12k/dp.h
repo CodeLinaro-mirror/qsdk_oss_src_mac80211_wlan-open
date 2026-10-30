@@ -137,10 +137,12 @@ static inline u32 ath12k_dp_rx_spt_page_offset(void)
 #define DP_RXDMA_ERR_DST_RING_SIZE	1024
 #define DP_RXDMA_REFILL_RING_SIZE	2048
 #define DP_HTT_LOGGING_ENABLE	false
+#define DP_TX_BATCH_SIZE	16
 #define HAL_SRNG_INT_BATCH_THRESHOLD_OTHER	1
 #define HAL_SRNG_INT_BATCH_THRESHOLD_PPE2TCL 0
 #define HAL_SRNG_INT_BATCH_THRESHOLD_RX 128
 #define HAL_SRNG_INT_BATCH_THRESHOLD_TX 256
+#define HAL_SRNG_INT_TIMER_THRESHOLD_TCL_DATA_US 10
 #define HAL_SRNG_INT_TIMER_THRESHOLD_OTHER 256
 #define HAL_SRNG_INT_TIMER_THRESHOLD_PPE2TCL 3
 #define HAL_SRNG_INT_TIMER_THRESHOLD_RX 200
@@ -160,6 +162,7 @@ static inline u32 ath12k_dp_rx_spt_page_offset(void)
 #define DP_WBM_RELEASE_RING_SIZE	ATH12K_DP_INI_GET(WBM_RELEASE_RING_SIZE)
 #define DP_RXDMA_ERR_DST_RING_SIZE	ATH12K_DP_INI_GET(RXDMA_ERR_DST_RING_SIZE)
 #define DP_RXDMA_REFILL_RING_SIZE	ATH12K_DP_INI_GET(RXDMA_REFILL_RING_SIZE)
+#define DP_TX_BATCH_SIZE		ATH12K_DP_INI_GET(TX_BATCH_SIZE)
 #define DP_HTT_LOGGING_ENABLE		ATH12K_DP_INI_GET(HTT_LOGGING_ENABLE)
 
 #define HAL_SRNG_INT_BATCH_THRESHOLD_OTHER \
@@ -168,6 +171,8 @@ static inline u32 ath12k_dp_rx_spt_page_offset(void)
 	ATH12K_DP_INI_GET(HAL_SRNG_INT_BATCH_THRESHOLD_PPE2TCL)
 #define HAL_SRNG_INT_BATCH_THRESHOLD_RX \
 	ATH12K_DP_INI_GET(HAL_SRNG_INT_BATCH_THRESHOLD_RX)
+#define HAL_SRNG_INT_TIMER_THRESHOLD_TCL_DATA_US \
+	ATH12K_DP_INI_GET(HAL_SRNG_INT_TIMER_THRESHOLD_TCL_DATA_US)
 #define HAL_SRNG_INT_BATCH_THRESHOLD_TX \
 	ATH12K_DP_INI_GET(HAL_SRNG_INT_BATCH_THRESHOLD_TX)
 #define HAL_SRNG_INT_TIMER_THRESHOLD_OTHER \
@@ -229,6 +234,9 @@ static inline u32 ath12k_dp_rx_spt_page_offset(void)
 
 #define TX_NAPI_BUDGET             127
 
+/* TCL_DATA-specific interrupt thresholds */
+#define HAL_SRNG_INT_BATCH_THRESHOLD_TCL_DATA 0
+
 struct ath12k_base;
 struct ath12k_hw;
 struct ath12k_dp_link_peer;
@@ -262,10 +270,29 @@ struct dp_rxdma_ring {
 	int bufs_max;
 };
 
+/**
+ * struct ath12k_tx_batch_ctx - Per-ring batch enqueue context
+ * @pending_count: Number of TCL descriptors written to the ring since
+ *                 the last HP doorbell write.  Incremented by
+ *                 ath12k_wifi8_dp_tx_hw_enqueue() on every successful
+ *                 descriptor write and reset to 0 after every HP flush.
+ * @batch_value:   Batch value to be used.
+ * @enabled:       Is batching enabled for this TCL data ring.
+ *
+ * One instance is embedded in struct dp_tx_ring so that the batch state
+ * is naturally scoped to a single TCL data ring.
+ */
+struct ath12k_tx_batch_ctx {
+	u32	pending_count;
+	u32	batch_value;
+	bool	enabled;
+};
+
 struct dp_tx_ring {
 	u8 tcl_data_ring_id;
 	struct dp_srng tcl_data_ring;
 	struct dp_srng tcl_comp_ring;
+	struct ath12k_tx_batch_ctx batch;
 };
 
 struct dp_link_desc_bank {
@@ -867,6 +894,8 @@ struct ath12k_dp_arch_ops {
 			      struct ath12k_dp_tx_msdu_info *msdu_info,
 			      u8 hw_link_id);
 
+	void (*tcl_ext_irq_affinity)(struct ath12k_dp *dp, int ring_num,
+				     int msi_grp_num);
 	/* UMAC reset operations */
 	void (*umac_reset_handle_pre_reset)(struct ath12k_base *ab);
 	void (*umac_reset_handle_post_reset_start)(struct ath12k_base *ab);
@@ -1059,6 +1088,24 @@ struct ath12k_dbg_dp_svc_sort_stats {
 	u8 ac_mask;
 };
 
+#define ATH12K_TCL_DATA_MAX_RINGS    DP_TCL_NUM_RING_MAX
+#define ATH12K_TCL_DATA_IRQ_NAME_LEN 32
+
+/**
+ * struct ath12k_tcl_data_irq_ctx - IRQ context for TCL_DATA rings
+ *
+ * Stores IRQ numbers and names for HAL_TCL_DATA rings used in
+ * wifi7 direct switch Tx path. This is independent of the PPE/PPEDS
+ * context and is used to monitor Tx enqueue stats.
+ */
+struct ath12k_tcl_data_irq_ctx {
+	int irq[ATH12K_TCL_DATA_MAX_RINGS];
+	char irq_name[ATH12K_TCL_DATA_MAX_RINGS][ATH12K_TCL_DATA_IRQ_NAME_LEN];
+	irqreturn_t (*irq_handler)(int irq, void *arg);
+};
+
+irqreturn_t ath12k_tcl_data_irq_handler(int irq, void *arg);
+
 struct ath12k_dp {
 	struct ath12k_base *ab;
 	u32 srng_dump_mask;
@@ -1151,6 +1198,9 @@ struct ath12k_dp {
 	DECLARE_HASHTABLE(link_peer_htbl, ATH12K_DP_LINK_PEER_HASH_BITS);
 
 	struct ath12k_ppe ppe;
+
+	/* IRQ context for HAL_TCL_DATA rings */
+	struct ath12k_tcl_data_irq_ctx tcl_data_irq_ctx;
 
 	/*Neighbors Peer list for NAC RSSI*/
 	struct list_head neighbor_peers;
@@ -1530,6 +1580,14 @@ static inline int ath12k_dp_arch_pdev_alloc(struct ath12k_dp *dp)
 static inline void ath12k_dp_arch_pdev_free(struct ath12k_dp *dp)
 {
 	dp->arch_ops->dp_pdev_free(dp->ab);
+}
+
+static inline void ath12k_dp_tcl_ext_irq_affinity(struct ath12k_dp *dp,
+						  int ring_num,
+						  int msi_group_number)
+{
+	dp->arch_ops->tcl_ext_irq_affinity(dp, ring_num,
+					   msi_group_number);
 }
 
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
@@ -2063,9 +2121,9 @@ struct ath12k_tx_desc_info *ath12k_dp_get_tx_desc(struct ath12k_dp *dp,
 bool ath12k_dp_umac_reset_in_progress(struct ath12k_base *ab);
 bool ath12k_dp_wmask_compaction_rx_tlv_supported(struct ath12k_base *ab);
 void ath12k_dp_reoq_lut_addr_reset(struct ath12k_dp *dp);
-void ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
-			      struct hal_srng_params *ring_params,
-			      enum hal_ring_type type, int ring_num);
+int ath12k_dp_srng_msi_setup(struct ath12k_base *ab,
+			     struct hal_srng_params *ring_params,
+			     enum hal_ring_type type, int ring_num);
 void ath12k_hal_tx_config_rbm_mapping(struct ath12k_base *ab, u8 ring_num,
 				      u8 rbm_id, int ring_type);
 size_t ath12k_dp_get_req_entries_from_buf_ring(struct ath12k_base *ab,

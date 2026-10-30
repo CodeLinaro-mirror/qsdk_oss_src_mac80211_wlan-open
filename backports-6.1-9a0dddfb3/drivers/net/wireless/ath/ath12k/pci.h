@@ -205,6 +205,8 @@ int ath12k_pci_ppeds_register_interrupts(struct ath12k_base *ab, int type,
 					 int vector, int ring_num);
 void ath12k_pci_ppeds_irq_enable(struct ath12k_base *ab, enum ppeds_irq_type type);
 void ath12k_pci_ppeds_irq_disable(struct ath12k_base *ab, enum ppeds_irq_type type);
+int ath12k_pci_tcl_data_register_interrupts(struct ath12k_base *ab,
+					    int vector, int ring_num, void *ctxt);
 struct pci_dev *ath12k_pci_get_dev_by_ab(struct ath12k_base *ab);
 int ath12k_pci_get_link_status(struct pci_dev *pdev, u16 *speed, u16 *width);
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT

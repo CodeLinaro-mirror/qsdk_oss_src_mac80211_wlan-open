@@ -373,4 +373,8 @@ int ath12k_wifi8_fetch_smd_ctx(struct ath12k_base *ab, struct ath12k_dp_hw *dp_h
 struct ath12k_dp *ath12k_wifi8_dp_init(struct ath12k_base *ab);
 void ath12k_wifi8_dp_deinit(struct ath12k_dp *dp);
 void ath12k_wifi8_srng_hw_ring_disable(struct ath12k_base *ab);
+void ath12k_wifi8_hal_srng_irq_disable(struct ath12k_base *ab,
+				       struct hal_srng *srng);
+void ath12k_wifi8_hal_srng_irq_enable(struct ath12k_base *ab,
+				      struct hal_srng *srng);
 #endif

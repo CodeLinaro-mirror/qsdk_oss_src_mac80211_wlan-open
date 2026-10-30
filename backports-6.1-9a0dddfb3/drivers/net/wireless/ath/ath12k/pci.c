@@ -1346,6 +1346,8 @@ static const struct ath12k_hif_ops ath12k_pci_hif_ops = {
 	.ppeds_irq_disable = ath12k_pci_ppeds_irq_disable,
 	.ppeds_get_pci_window_umac_reg_paddr = ath12k_pci_ppeds_get_umac_reg_paddr,
 #endif
+	.tcl_data_register_interrupts = ath12k_pci_tcl_data_register_interrupts,
+	.tcl_data_free_interrupts = ath12k_pcic_tcl_data_free_interrupts,
 	.dp_umac_reset_irq_config = ath12k_dp_umac_pci_config_irq,
 	.dp_umac_reset_enable_irq = ath12k_pci_dp_umac_reset_enable_irq,
 	.dp_umac_reset_free_irq = ath12k_pci_dp_umac_reset_free_irq,

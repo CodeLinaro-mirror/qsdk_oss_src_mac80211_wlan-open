@@ -377,6 +377,7 @@ fail_dp_mon_rx_deinit:
 	ath12k_dp_mon_rx_deinit(dp);
 
 fail_ppeds_detach:
+	ath12k_hif_tcl_data_free_interrupts(ab);
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	dp->ppe.ppe_ops->ath12k_ppeds_detach(ab);
 
@@ -422,6 +423,8 @@ static void ath12k_wifi7_dp_op_device_deinit(struct ath12k_dp *dp)
 
 	if (!dp->ab)
 		return;
+
+	ath12k_hif_tcl_data_free_interrupts(ab);
 
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	dp->ppe.ppe_ops->ath12k_ppeds_stop(ab);
@@ -634,6 +637,17 @@ static struct ath12k_dp_arch_ops ath12k_wifi7_dp_arch_ops = {
 	.dp_qos_queue_setup = ath12k_wifi7_dp_qos_queue_setup,
 };
 
+irqreturn_t ath12k_wifi7_tcl_data_irq_handler(int irq, void *arg)
+{
+	struct hal_srng *tcl_ring = (struct hal_srng *)arg;
+	struct ath12k_base *ab = ath12k_hal_srng_get_ab(tcl_ring, tcl_ring->ring_id);
+
+	ath12k_hal_srng_access_umac_src_ring_end_nolock_fast(tcl_ring);
+	ath12k_wifi7_hal_srng_irq_disable(ab, tcl_ring);
+
+	return IRQ_HANDLED;
+}
+
 /* TODO: remove export once this file is built with wifi7 ko */
 struct ath12k_dp *ath12k_wifi7_dp_init(struct ath12k_base *ab)
 {
@@ -661,6 +675,7 @@ struct ath12k_dp *ath12k_wifi7_dp_init(struct ath12k_base *ab)
 	/* allocate ring desc here*/
 
 	ab->dp = dp;
+	dp->tcl_data_irq_ctx.irq_handler = ath12k_wifi7_tcl_data_irq_handler;
 
 	ath12k_dp_init_ring_size(ab);
 
