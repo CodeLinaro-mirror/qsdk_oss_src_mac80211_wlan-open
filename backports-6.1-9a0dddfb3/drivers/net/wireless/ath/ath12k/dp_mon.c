@@ -372,7 +372,7 @@ ath12k_dp_rx_mon_add_vendor_tlv(struct sk_buff *skb,
 	rtap->content.oui[1] = 0x03;
 	rtap->content.oui[2] = 0x7f;
 	/* monitor metadata sub-namespace */
-	rtap->content.oui_subtype = 1;
+	rtap->content.oui_subtype = ATH12K_VENDOR_NS_RX_METADATA;
 	rtap->content.vendor_type = cpu_to_le16(0);
 	rtap->content.reserved = cpu_to_le16(0);
 

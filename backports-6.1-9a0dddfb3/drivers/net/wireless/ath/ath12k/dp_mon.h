@@ -652,6 +652,26 @@ struct ath12k_mon_data {
 };
 
 /**
+ * enum ath12k_vendor_sub_namespace - ATH12K radiotap vendor sub namespace
+ * @ATH12K_VENDOR_NS_TX_METADATA: TX monitor metadata,
+ *	payload is struct ath12k_rtap_vendor_ns
+ * @ATH12K_VENDOR_NS_RX_METADATA: RX monitor metadata,
+ *	payload is MSDU count followed by per-MSDU PF tags
+ * @ATH12K_VENDOR_NS_TX_MON_PROTECTED_FRAME: TX monitor protected frame
+ *	indication, payload is struct ath12k_rtap_vendor_protected_frame
+ * @ATH12K_VENDOR_NS_EXT_16_BIT: extension marker, data[0] holds the next
+ *	8 bits which combine with the sub namespace to form a u16
+ *
+ * Selects how the vendor namespace data covered by skip_length is parsed.
+ */
+enum ath12k_vendor_sub_namespace {
+	ATH12K_VENDOR_NS_TX_METADATA = 0,
+	ATH12K_VENDOR_NS_RX_METADATA = 1,
+	ATH12K_VENDOR_NS_TX_MON_PROTECTED_FRAME = 2,
+	ATH12K_VENDOR_NS_EXT_16_BIT = 255,
+};
+
+/**
  * struct ath12k_rtap_vendor_ns - ATH12K vendor-specific radiotap namespace
  * @lsig: Legacy Signal field containing PHY-level transmission parameters
  *        including data rate, length, and parity information from L-SIG
