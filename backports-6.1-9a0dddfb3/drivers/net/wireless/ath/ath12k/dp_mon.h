@@ -651,6 +651,11 @@ struct ath12k_mon_data {
 	struct ieee80211_radiotap_vendor_ns *rtap_vendor_tlv;
 };
 
+/* Qualcomm OUI 00:03:7f of the ATH12K radiotap vendor namespace TLVs,
+ * as a 24-bit big-endian value for put_unaligned_be24()
+ */
+#define ATH12K_RTAP_VENDOR_OUI_BE	0x00037f
+
 /**
  * enum ath12k_vendor_sub_namespace - ATH12K radiotap vendor sub namespace
  * @ATH12K_VENDOR_NS_TX_METADATA: TX monitor metadata,
@@ -670,6 +675,16 @@ enum ath12k_vendor_sub_namespace {
 	ATH12K_VENDOR_NS_TX_MON_PROTECTED_FRAME = 2,
 	ATH12K_VENDOR_NS_EXT_16_BIT = 255,
 };
+
+/**
+ * struct ath12k_rtap_vendor_protected_frame - TX monitor protected frame data
+ * @is_protected: Frame was sent protected and its MIC was trimmed
+ * @enc_type: HAL encryption type of the frame (enum hal_encrypt_type)
+ */
+struct ath12k_rtap_vendor_protected_frame {
+	u8 is_protected;
+	u8 enc_type;
+} __packed;
 
 /**
  * struct ath12k_rtap_vendor_ns - ATH12K vendor-specific radiotap namespace
