@@ -620,8 +620,6 @@ struct ath12k_pdev_mon_stats {
  *                  PHY parameters, timing, and frame generation metadata
  * @data_ppdu_info: TX monitor PPDU information for data frames including
  *                  transmission parameters, MCS, and channel information
- * @rtap_vendor_tlv: Pointer to radiotap vendor-specific TLV data for ATH12K
- *                   chipset metadata including timing and hardware-specific info
  *
  * This structure serves as the central context for all monitor mode operations,
  * encompassing both RX and TX monitor functionality. It maintains state information,
@@ -648,7 +646,6 @@ struct ath12k_mon_data {
 	struct hal_tx_mon_status_info data_status_info;
 	struct dp_mon_tx_ppdu_info prot_ppdu_info;
 	struct dp_mon_tx_ppdu_info data_ppdu_info;
-	struct ieee80211_radiotap_vendor_ns *rtap_vendor_tlv;
 };
 
 /* Qualcomm OUI 00:03:7f of the ATH12K radiotap vendor namespace TLVs,
