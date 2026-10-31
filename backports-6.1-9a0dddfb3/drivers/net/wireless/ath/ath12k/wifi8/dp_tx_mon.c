@@ -24,12 +24,19 @@ static inline u8
 ath12k_wifi8_get_ext_mon_peer_filter_mode(struct ath12k_dp_tx_ext_mon *tx_ext_mon)
 {
 	struct ath12k_dp_tx_ext_mon_config *tx_ext_mon_config;
-	u8 filter_mode;
+	u8 filter_mode = 0;
 
 	lockdep_assert_held(&tx_ext_mon->tx_ext_mon_lock);
 	tx_ext_mon_config = tx_ext_mon->tx_ext_mon_config;
-	filter_mode = (tx_ext_mon_config->fp_enabled << 1) |
-		       tx_ext_mon_config->fpmo_enabled;
+
+	if (tx_ext_mon_config->fp_enabled)
+		filter_mode = ATH12K_DP_TX_EXT_MON_ALL_PEER_FILTER;
+
+	/* ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER filter mode takes priority when both
+	 * fp and fpmo are enabled.
+	 */
+	if (tx_ext_mon_config->fpmo_enabled)
+		filter_mode = ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER;
 
 	if (tx_ext_mon_config->monitor_flags == ATH12K_EXT_MON_PKT_CAP)
 		filter_mode = ATH12K_DP_TX_EXT_MON_SPC_PEER_FILTER;
@@ -61,7 +68,7 @@ static u32 ath12k_wifi8_dp_mon_tx_normalize_spc_bitmap(struct ath12k_base *ab)
  *        0            0     (ext_mon disabled — not applicable)     -
  *        0            1     %ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER    yes
  *        1            0     %ATH12K_DP_TX_EXT_MON_ALL_PEER_FILTER   no
- *        1            1     %ATH12K_DP_TX_EXT_MON_SW_PEER_FILTER    no
+ *        1            1     %ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER    yes
  *
  * When monitor_flags is %ATH12K_EXT_MON_PKT_CAP the mode is forced to
  * %ATH12K_DP_TX_EXT_MON_SPC_PEER_FILTER regardless of the bit-pair above.
@@ -103,24 +110,19 @@ u8 ath12k_wifi8_get_ext_mon_peer_filter_mode_locked(struct ath12k_pdev_dp *dp_pd
  * @dp_pdev: DP pdev handle
  * @mpdu: the TX MPDU skb being considered for ext-mon capture
  *
- * Ext-mon capture filtering runs in one of four modes. Three modes are
- * selected by the (fp_enabled, fpmo_enabled) pair; the fourth is forced
+ * Ext-mon capture filtering runs in one of three modes. Two modes are
+ * selected by the (fp_enabled, fpmo_enabled) pair; the third is forced
  * when monitor_flags == ATH12K_EXT_MON_PKT_CAP regardless of those bits:
  *
  *   - ATH12K_DP_TX_EXT_MON_ALL_PEER_FILTER (fp_enabled=1, fpmo_enabled=0):
  *     blanket "all_peer" capture. Every peer is accepted, so only the
  *     frame-type subtype filter (fp) needs to pass.
  *
- *   - ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER (fp_enabled=0, fpmo_enabled=1):
+ *   - ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER (fpmo_enabled=1):
  *     targeted "target_peer" capture whose peer scoping is enforced by
- *     firmware via the HW peer-filter table. Both the subtype filter
- *     (fpmo) and the local peer_list check (selfgen / leaked frames) must
- *     pass.
- *
- *   - ATH12K_DP_TX_EXT_MON_SW_PEER_FILTER (fp_enabled=1, fpmo_enabled=1):
- *     peer scoping is enforced in software via peer_list. If the peer
- *     matches, the frame passes unconditionally (return 0); if not, the
- *     frame-type filter (fp) is checked and its result returned.
+ *     firmware via the HW peer-filter table.
+ *      - Targeted peer: subtype filter fpmo provides the result.
+ *      - Non-targeted peer: subtype filter fp provides the result.
  *
  *   - ATH12K_DP_TX_EXT_MON_SPC_PEER_FILTER (monitor_flags==PKT_CAP):
  *     special packet capture mode. The (fp_enabled, fpmo_enabled) bits
@@ -165,22 +167,21 @@ int ath12k_wifi8_dp_ext_mon_filter(struct ath12k_pdev_dp *dp_pdev, struct sk_buf
 
 	switch (filter_mode) {
 	case ATH12K_DP_TX_EXT_MON_HW_PEER_FILTER:
-		/* Perform subtype filtering */
-		ret = ath12k_dp_ext_mon_filter_subtype(wh, &tx_ext_mon_config->fpmo);
-		if (ret)
-			return ret;
-		/* Perform s/w peer check to filter selfgen & leaked frames */
-		return ath12k_dp_ext_mon_filter_peer(wh, &tx_ext_mon_config->peer_list);
-	case ATH12K_DP_TX_EXT_MON_ALL_PEER_FILTER:
-		/* Perform subtype filtering */
-		return ath12k_dp_ext_mon_filter_subtype(wh, &tx_ext_mon_config->fp);
-	case ATH12K_DP_TX_EXT_MON_SW_PEER_FILTER:
 		/* Perform s/w peer check to filter targeted peer frames */
 		ret = ath12k_dp_ext_mon_filter_peer(wh, &tx_ext_mon_config->peer_list);
 		if (!ret)
-			return 0;
-		/* Perform Type filtering */
-		return ath12k_dp_ext_mon_filter_type(wh, &tx_ext_mon_config->fp);
+			/* Perform host subtype filtering for targeted peers to filter
+			 * leaked frames
+			 */
+			return ath12k_dp_ext_mon_filter_subtype(wh,
+								&tx_ext_mon_config->fpmo);
+		/* Perform host subtype filtering for non-targeted peers to filter
+		 * leaked frames
+		 */
+		return ath12k_dp_ext_mon_filter_subtype(wh, &tx_ext_mon_config->fp);
+	case ATH12K_DP_TX_EXT_MON_ALL_PEER_FILTER:
+		/* Perform subtype filtering */
+		return ath12k_dp_ext_mon_filter_subtype(wh, &tx_ext_mon_config->fp);
 	case ATH12K_DP_TX_EXT_MON_SPC_PEER_FILTER:
 		/* SPC packets bypass software filtering before this function. */
 		ret = ath12k_dp_ext_mon_filter_peer(wh, &tx_ext_mon_config->peer_list);
@@ -259,6 +260,18 @@ ath12k_wifi8_dp_mon_tx_enable_all_subtypes(struct htt_tx_ring_tlv_filter *f)
 	f->stat_subtype_data = HTT_TX_MON_PKT_ALL_SUBTYPES;
 }
 
+static inline void
+ath12k_wifi8_dp_mon_tx_enable_type_cfg_reg(struct ath12k_ext_mon_pkt_config *cfg,
+					   struct htt_tx_ring_tlv_filter *f)
+{
+	if (cfg->filter[ATH12K_EXT_MON_FRAME_MGMT])
+		f->tx_mon_mgmt_filter = 0x1;
+	if (cfg->filter[ATH12K_EXT_MON_FRAME_CTRL])
+		f->tx_mon_ctrl_filter = 0x1;
+	if (cfg->filter[ATH12K_EXT_MON_FRAME_DATA])
+		f->tx_mon_data_filter = 0x1;
+}
+
 /* Populate the EXT_MON filter slot from the persistent tx_ext_mon_config.
  * Mirrors ath12k_wifi7_dp_mon_tx_setup_ext_mon_filter, but translates the
  * per-type subtype masks into the wifi8 pkt/status subtype fields. The pkt
@@ -281,9 +294,6 @@ ath12k_wifi8_dp_mon_tx_setup_ext_mon_filter(struct ath12k_pdev_dp *dp_pdev,
 	struct ath12k_dp_tx_ext_mon_config *cfg;
 	struct ath12k_ext_mon_pkt_config *ext_mon_filter;
 	u8 mgmt_len, ctrl_len, data_len;
-	u32 mgmt_pkt_subtype, data_pkt_subtype, ctrl_pkt_subtype;
-	u32 mgmt_stat_subtype, data_stat_subtype, ctrl_stat_subtype;
-	bool sw_peer_filtering;
 
 	/* TLV subscription — same defaults as full monitor mode */
 	f->tx_mon_downstream_tlv_flags = HTT_TX_MON_FILTER_DW_STRM_TLV_DEFAULT_MODE;
@@ -300,50 +310,39 @@ ath12k_wifi8_dp_mon_tx_setup_ext_mon_filter(struct ath12k_pdev_dp *dp_pdev,
 		return;
 	}
 
-	sw_peer_filtering = (cfg->fp_enabled && cfg->fpmo_enabled);
-	ext_mon_filter = cfg->fp_enabled ? &cfg->fp : &cfg->fpmo;
-	mgmt_pkt_subtype = ext_mon_filter->filter[ATH12K_EXT_MON_FRAME_MGMT];
-	ctrl_pkt_subtype = ext_mon_filter->filter[ATH12K_EXT_MON_FRAME_CTRL];
-	data_pkt_subtype = ext_mon_filter->filter[ATH12K_EXT_MON_FRAME_DATA];
-	mgmt_stat_subtype = ext_mon_filter->status_filter[ATH12K_EXT_MON_FRAME_MGMT];
-	ctrl_stat_subtype = ext_mon_filter->status_filter[ATH12K_EXT_MON_FRAME_CTRL];
-	data_stat_subtype = ext_mon_filter->status_filter[ATH12K_EXT_MON_FRAME_DATA];
 	f->mpdu_stat_type_filter_en = false;
 
-	if (sw_peer_filtering) {
-		/* Enable full tx monitor */
-		ath12k_dp_mon_tx_setup_mon_mode_filter(dp_pdev->dp, f);
-		ath12k_wifi8_dp_mon_tx_enable_all_subtypes(f);
-	} else if (cfg->fp_enabled) {
-		if (data_pkt_subtype)
-			data_pkt_subtype = HTT_TX_MON_PKT_ALL_SUBTYPES;
-		f->pkt_subtype_mgmt = mgmt_pkt_subtype;
-		f->pkt_subtype_ctrl = ctrl_pkt_subtype;
-		f->pkt_subtype_data = data_pkt_subtype;
-		f->stat_subtype_mgmt = mgmt_stat_subtype | mgmt_pkt_subtype;
-		f->stat_subtype_ctrl = ctrl_stat_subtype | ctrl_pkt_subtype;
-		f->stat_subtype_data = data_stat_subtype | data_pkt_subtype;
-	} else if (cfg->fpmo_enabled) {
+	if (cfg->fp_enabled) {
+		f->pkt_subtype_mgmt = cfg->fp.filter[ATH12K_EXT_MON_FRAME_MGMT];
+		f->pkt_subtype_ctrl = cfg->fp.filter[ATH12K_EXT_MON_FRAME_CTRL];
+		f->stat_subtype_mgmt = f->pkt_subtype_mgmt |
+					cfg->fp.status_filter[ATH12K_EXT_MON_FRAME_MGMT];
+		f->stat_subtype_ctrl = f->pkt_subtype_ctrl |
+					cfg->fp.status_filter[ATH12K_EXT_MON_FRAME_CTRL];
+		f->stat_subtype_data = cfg->fp.status_filter[ATH12K_EXT_MON_FRAME_DATA];
+
+		if (cfg->fp.filter[ATH12K_EXT_MON_FRAME_DATA]) {
+			f->pkt_subtype_data = HTT_TX_MON_PKT_ALL_SUBTYPES;
+			f->stat_subtype_data |= HTT_TX_MON_PKT_ALL_SUBTYPES;
+		}
+		/* coarse type enables: set if any subtype requested in either tier */
+		ath12k_wifi8_dp_mon_tx_enable_type_cfg_reg(&cfg->fp, f);
+	}
+	if (cfg->fpmo_enabled) {
 		/* Peer scoping is enforced by hw via the HW peer-filter table,
-		 * mac_addr_filter_en enforces it; leave subtype/status field unset
+		 * mac_addr_filter_en enforces it;
 		 */
 		f->mac_addr_filter_en = 1;
+		/* coarse type enables: set if any subtype requested in either tier */
+		ath12k_wifi8_dp_mon_tx_enable_type_cfg_reg(&cfg->fpmo, f);
 	}
-
-
-	/* coarse type enables: set if any subtype requested in either tier */
-	if (mgmt_pkt_subtype || mgmt_stat_subtype)
-		f->tx_mon_mgmt_filter = 0x1;
-	if (ctrl_pkt_subtype || ctrl_stat_subtype)
-		f->tx_mon_ctrl_filter = 0x1;
-	if (data_pkt_subtype || data_stat_subtype)
-		f->tx_mon_data_filter = 0x1;
 
 	/* Only the pkt tier carries payload. A status-tier-only request
 	 * (stat_subtype_* set, pkt_subtype_* clear) must not get a payload
 	 * DMA length programmed - that would contradict the status tier's
 	 * "MPDU status TLVs only, no payload" design intent.
 	 */
+	ext_mon_filter = cfg->fp_enabled ? &cfg->fp : &cfg->fpmo;
 	mgmt_len = ext_mon_filter->len[ATH12K_EXT_MON_FRAME_MGMT];
 	ctrl_len = ext_mon_filter->len[ATH12K_EXT_MON_FRAME_CTRL];
 	data_len = ext_mon_filter->len[ATH12K_EXT_MON_FRAME_DATA];
