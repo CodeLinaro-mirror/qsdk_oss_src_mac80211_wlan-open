@@ -572,7 +572,9 @@ ath12k_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
 					 &ar->ar_extn.change_scan_vap_pwr_mode_work);
 			}
 		}
-#endif
+
+		ath12k_vendor_sync_alpha2_cache(ah);
+#endif /* CPTCFG_QCN_EXTN */
 		return;
 	}
 
@@ -906,6 +908,11 @@ int ath12k_regd_update(struct ath12k *ar, bool init)
 	if (ret)
 		goto err;
 
+	/*
+	 * This marks the shared regd update as claimed, not completed.
+	 * Prevent other radios from submitting another update while cfg80211
+	 * processes the queued regulatory work.
+	 */
 	ah->regd_updated = true;
 	ath12k_dbg(ab, ATH12K_DBG_REG,
 		   "regd updated pdev %u country %c%c\n",
