@@ -1177,6 +1177,8 @@ struct ath12k_dp {
 	struct dp_rxdma_ring rx_refill_buf_ring;
 #ifdef CPTCFG_EXT_IPA_OFFLOAD
 	struct dp_rxdma_ring rx_refill_buf_ring2;
+	/* SFE RX page_pool; NULL on partner chips or when disabled by INI */
+	struct ath12k_dp_ipa_rx_pool *ipa_rx_pool;
 #endif
 	struct dp_srng rx_mac_buf_ring[MAX_RXDMA_PER_PDEV];
 	struct dp_srng rxdma_err_dst_ring[MAX_RXDMA_PER_PDEV];
@@ -2281,6 +2283,18 @@ void ath12k_dp_ppeds_tx_cmem_init(struct ath12k_base *ab);
 int ath12k_dp_ppe_rxole_rxdma_cfg(struct ath12k_base *ab);
 void ath12k_dp_increment_bank_num_users(struct ath12k_dp *dp,
 					int bank_id);
+#endif
+
+/* SFE RX page_pool lives in qcn_extns/ipa (dp_ipa_pub.h) */
+#ifndef CPTCFG_EXT_IPA_OFFLOAD
+static inline int ath12k_dp_ipa_rx_pool_create(struct ath12k_dp *dp)
+{
+	return 0;
+}
+
+static inline void ath12k_dp_ipa_rx_pool_destroy(struct ath12k_dp *dp)
+{
+}
 #endif
 
 #ifdef CPTCFG_QCN_EXTN
