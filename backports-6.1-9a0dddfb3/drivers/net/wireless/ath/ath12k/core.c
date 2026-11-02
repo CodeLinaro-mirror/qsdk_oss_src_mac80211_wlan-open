@@ -3120,6 +3120,12 @@ int ath12k_wsi_bypass_precheck(struct ath12k_base *ab, unsigned int value,
 		return -EBUSY;
 	}
 
+	if (value == ATH12K_WSI_BYPASS_REMOVE_DEVICE &&
+	    (ag->num_devices - ag->num_bypassed) <= ATH12K_WSI_BYPASS_MIN_CHIP) {
+		ath12k_err(ab, "Cannot remove last active chip\n");
+		return -EPERM;
+	}
+
 	return 0;
 }
 
