@@ -9494,8 +9494,10 @@ struct wmi_twt_disable_event {
 #define WMI_SUPPORT_CHAN_WIDTH_80P80		BIT(4)
 #define WMI_SUPPORT_AGILE_SPECTRAL		BIT(5) /* 20/40/80 MHz */
 #define WMI_SUPPORT_AGILE_SPECTRAL_160		BIT(6) /* 160 MHz */
-#define WMI_SUPPORT_AGILE_SPECTRAL_320		BIT(10) /* 320 MHz */
+#define WMI_SUPPORT_ADFS_160			BIT(7) /* 160 MHz */
 #define WMI_SUPPORT_CHAN_WIDTH_320		BIT(8)
+#define WMI_SUPPORT_ADFS_320			BIT(9) /* 320 MHz */
+#define WMI_SUPPORT_AGILE_SPECTRAL_320		BIT(10) /* 320 MHz */
 #define WMI_SUPPORT_CHAIN_MASK_2G		BIT(27)
 #define WMI_SUPPORT_CHAIN_MASK_5G		BIT(28)
 #define WMI_SUPPORT_CHAIN_MASK_TX		BIT(29)
@@ -12228,6 +12230,7 @@ struct wmi_pdev_fips_extend_event {
 } __packed;
 
 int ath12k_wmi_send_wlan_profile_trigger_cmd(struct ath12k *ar, u32 enable);
+enum wmi_host_channel_width ath12k_wmi_get_host_chan_width(u32 width);
 
 int ath12k_wmi_send_wlan_profile_enable_cmd(struct ath12k *ar,
 		u32 profile_id, u32 enable);
