@@ -1854,10 +1854,9 @@ static void ath12k_wifi8_mac_op_tx(struct ieee80211_hw *hw,
 		dp_peer = ath12k_sta_get_dp_peer_rcu(ahsta);
 	}
 
-#ifdef CPTCFG_QCN_EXTN
+#ifdef CPTCFG_EXT_IPA_OFFLOAD
 	/* ULSO: IPA TX accelerator bypass */
-	if (ath12k_wifi8_dp_ipa_xmit(arvif->ar, skb, skb_cb,
-				     ahvif, ahsta, arvif, is_mcast) == 0)
+	if (ath12k_wifi8_dp_ipa_xmit(arvif->ar, skb, skb_cb, is_mcast) == 0)
 		return;
 #endif
 
