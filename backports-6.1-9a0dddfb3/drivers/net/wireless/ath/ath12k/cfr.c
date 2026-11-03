@@ -1071,6 +1071,7 @@ static int ath12k_cfr_process_rx_tlv_ppdu(struct ath12k *ar,
 	struct ath12k_cfr_peer_tx_param params = {0};
 	struct ath12k_csi_cfr_header *header;
 	struct ath12k_link_vif *arvif = NULL;
+	const struct cfg80211_chan_def *chandef = NULL;
 	const struct hal_rx_ppdu_cfr_info *cfr_info = &ppdu_info->cfr_info;
 	dma_addr_t buf_addr;
 	u32 end_magic = ATH12K_CFR_END_MAGIC;
@@ -1112,10 +1113,27 @@ static int ath12k_cfr_process_rx_tlv_ppdu(struct ath12k *ar,
 		return -ENOENT;
 	}
 
-	if (arvif && arvif->chanctx.def.chan) {
-		center_freq1 = arvif->chanctx.def.center_freq1;
-		center_freq2 = arvif->chanctx.def.center_freq2;
-		puncture_bitmap = arvif->chanctx.def.punctured;
+	if (arvif->chanctx.def.chan)
+		chandef = &arvif->chanctx.def;
+
+	if (chandef) {
+		center_freq1 = chandef->center_freq1;
+		center_freq2 = chandef->center_freq2;
+		puncture_bitmap = chandef->punctured;
+
+		if (chandef->width == NL80211_CHAN_WIDTH_160 ||
+		    chandef->width == NL80211_CHAN_WIDTH_320) {
+			enum nl80211_chan_width width;
+			int center;
+
+			width = (chandef->width == NL80211_CHAN_WIDTH_320) ?
+				NL80211_CHAN_WIDTH_160 : NL80211_CHAN_WIDTH_80;
+			center = cfg80211_chandef_primary(chandef, width, NULL);
+			if (center >= 0) {
+				center_freq1 = center;
+				center_freq2 = chandef->center_freq1;
+			}
+		}
 	}
 
 	cfr_phymode = ath12k_cfr_chan_to_phymode(arvif);
