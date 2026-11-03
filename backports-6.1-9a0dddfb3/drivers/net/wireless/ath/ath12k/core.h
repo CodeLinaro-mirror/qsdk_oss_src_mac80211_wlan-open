@@ -3011,6 +3011,24 @@ struct ath12k_stats_work_context {
 #define ATH12K_OP_REPORT_RSSI      0x8000
 #define ATH12K_PAYLOAD_MASK        0x3FFF
 
+struct ath12k_wifistats_list_entry {
+	struct list_head node;
+	struct sk_buff *skb;
+	struct ath12k_base *ab;
+};
+
+struct ath12k_wifistats_cookie_entry {
+	struct list_head node;
+	u64 cookie;
+};
+
+struct ath12k_wifistats_work_context {
+	struct wiphy_work wifistats_nb_work;
+	/* Lock the wifistats */
+	spinlock_t list_lock;
+	struct list_head work_list;
+};
+
 #define ATH12K_REPORT_LOW_ACK_ALL  (ATH12K_OP_REPORT_LOW_ACK | ATH12K_PAYLOAD_MASK)
 #define ATH12K_REPORT_RSSI_ALL     (ATH12K_OP_REPORT_RSSI | ATH12K_PAYLOAD_MASK)
 
@@ -3146,6 +3164,13 @@ struct ath12k_hw_group {
 	struct ath12k_qos_ctx qos;
 	u64 mlo_tstamp_offset;
 	struct ath12k_stats_work_context stats_work;
+	struct ath12k_wifistats_work_context wifistats_work;
+	spinlock_t wifistats_cookie_lock;
+	struct list_head wifistats_cookie_list;
+	/* Number of active entries in wifistats_cookie_list */
+	u32 wifistats_pending_cookie_count;
+	/* Monotonically increasing sequence number for unique cookie generation */
+	atomic64_t wifistats_cookie_seq_num;
 	u8 num_bypassed;
 	bool wsi_remap_in_progress;
 	/* When 0, northbound commands (mac80211 ops, vendor cmds, debugfs) are

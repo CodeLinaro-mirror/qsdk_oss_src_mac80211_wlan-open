@@ -10285,6 +10285,7 @@ enum wmi_sta_keepalive_method {
 #define WMI_STA_KEEPALIVE_INTERVAL_DISABLE	0
 
 #define WMI_CTRL_STATS_READY_TIMEOUT           (1 * HZ)
+#define ATH12K_WMI_STATS_MAGIC_VALUE           0xF0F0F0F0
 
 enum  wmi_ctrl_path_stats_id {
 	/* bit 0 is currently unused / reserved */

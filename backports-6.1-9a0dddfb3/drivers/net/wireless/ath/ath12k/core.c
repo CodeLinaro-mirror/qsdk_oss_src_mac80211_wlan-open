@@ -2051,6 +2051,68 @@ static void ath12k_stats_event_work_free(struct ath12k_stats_work_context *stats
 	spin_unlock(&stats_ctx->list_lock);
 }
 
+static void ath12k_wifistats_event_work_handler(struct wiphy *wiphy,
+						struct wiphy_work *work)
+{
+	struct ath12k_wifistats_work_context *stats_ctx;
+	struct ath12k_wifistats_list_entry *list_entry;
+	struct list_head temp_list;
+
+	stats_ctx = container_of(work, struct ath12k_wifistats_work_context,
+				 wifistats_nb_work);
+
+	INIT_LIST_HEAD(&temp_list);
+
+	spin_lock(&stats_ctx->list_lock);
+	list_splice_tail_init(&stats_ctx->work_list, &temp_list);
+	spin_unlock(&stats_ctx->list_lock);
+
+	while (!list_empty(&temp_list)) {
+		list_entry = list_first_entry(&temp_list,
+					      struct ath12k_wifistats_list_entry,
+					      node);
+
+		ath12k_wifistats_send_nl_reply(list_entry->ab, list_entry->skb);
+
+		dev_kfree_skb(list_entry->skb);
+		list_del(&list_entry->node);
+		kfree(list_entry);
+	}
+}
+
+static void
+ath12k_wifistats_event_work_free(struct ath12k_wifistats_work_context *stats_ctx)
+{
+	struct ath12k_wifistats_list_entry *list_entry;
+
+	spin_lock(&stats_ctx->list_lock);
+	while (!list_empty(&stats_ctx->work_list)) {
+		list_entry = list_first_entry(&stats_ctx->work_list,
+					      struct ath12k_wifistats_list_entry,
+					      node);
+
+		dev_kfree_skb(list_entry->skb);
+		list_del(&list_entry->node);
+		kfree(list_entry);
+	}
+	spin_unlock(&stats_ctx->list_lock);
+}
+
+static void ath12k_wifistats_cookie_list_free(struct ath12k_hw_group *ag)
+{
+	struct ath12k_wifistats_cookie_entry *cookie_entry, *tmp;
+
+	spin_lock(&ag->wifistats_cookie_lock);
+	list_for_each_entry_safe(cookie_entry, tmp,
+				 &ag->wifistats_cookie_list, node) {
+		list_del(&cookie_entry->node);
+		kfree(cookie_entry);
+	}
+	ag->wifistats_pending_cookie_count = 0;
+	atomic64_set(&ag->wifistats_cookie_seq_num, 0);
+	spin_unlock(&ag->wifistats_cookie_lock);
+}
+
 static void ath12k_core_hw_group_stop(struct ath12k_hw_group *ag)
 {
 	struct ath12k_base *ab;
@@ -2078,6 +2140,10 @@ static void ath12k_core_hw_group_stop(struct ath12k_hw_group *ag)
 
 	wiphy_work_cancel(ah->hw->wiphy, &ag->stats_work.stats_nb_work);
 	ath12k_stats_event_work_free(&ag->stats_work);
+
+	wiphy_work_cancel(ah->hw->wiphy, &ag->wifistats_work.wifistats_nb_work);
+	ath12k_wifistats_event_work_free(&ag->wifistats_work);
+	ath12k_wifistats_cookie_list_free(ag);
 
 	ath12k_mac_unregister(ag);
 
@@ -7272,6 +7338,16 @@ exit:
 			ath12k_stats_event_work_handler);
 	spin_lock_init(&ag->stats_work.list_lock);
 	INIT_LIST_HEAD(&ag->stats_work.work_list);
+
+	/* wifistats context Initialization */
+	wiphy_work_init(&ag->wifistats_work.wifistats_nb_work,
+			ath12k_wifistats_event_work_handler);
+	spin_lock_init(&ag->wifistats_work.list_lock);
+	INIT_LIST_HEAD(&ag->wifistats_work.work_list);
+	spin_lock_init(&ag->wifistats_cookie_lock);
+	INIT_LIST_HEAD(&ag->wifistats_cookie_list);
+	ag->wifistats_pending_cookie_count = 0;
+	atomic64_set(&ag->wifistats_cookie_seq_num, 0);
 
 	return ag;
 }

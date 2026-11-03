@@ -16027,6 +16027,141 @@ static int ath12k_dbg_htt_ext_stats_parse(struct ath12k_base *ab,
 	return 0;
 }
 
+void ath12k_wifistats_htt_resp_process(struct ath12k_base *ab, struct sk_buff *skb)
+{
+	struct ath12k_wifistats_list_entry *stats_entry;
+	struct ath12k_wifistats_cookie_entry *cookie_entry, *tmp;
+	struct ath12k_htt_extd_stats_msg *msg;
+	struct ath12k_hw_group *ag = ab->ag;
+	bool cookie_found = false;
+	bool done;
+	u32 info1;
+	u64 cookie;
+
+	msg = (struct ath12k_htt_extd_stats_msg *)skb->data;
+	cookie = le64_to_cpu(msg->cookie);
+	info1 = le32_to_cpu(msg->info1);
+
+	done = !!(info1 & ATH12K_HTT_T2H_EXT_STATS_INFO1_DONE);
+
+	stats_entry = kzalloc(sizeof(*stats_entry), GFP_ATOMIC);
+	if (!stats_entry)
+		goto error;
+
+	stats_entry->skb = skb_copy(skb, GFP_ATOMIC);
+	if (!stats_entry->skb) {
+		kfree(stats_entry);
+		stats_entry = NULL;
+		goto error;
+	}
+	stats_entry->ab = ab;
+
+	spin_lock(&ag->wifistats_cookie_lock);
+	list_for_each_entry_safe(cookie_entry, tmp,
+				 &ag->wifistats_cookie_list, node) {
+		if (u64_get_bits(cookie_entry->cookie, ATH12K_HTT_STATS_COOKIE_MSB) ==
+		    u64_get_bits(cookie, ATH12K_HTT_STATS_COOKIE_MSB)) {
+			/*
+			 * Remove the cookie entry only when this is the last
+			 * segment (done == 1). For intermediate segments keep
+			 * the entry so subsequent messages can still be matched.
+			 */
+			if (done) {
+				list_del(&cookie_entry->node);
+				kfree(cookie_entry);
+				if (ag->wifistats_pending_cookie_count > 0)
+					ag->wifistats_pending_cookie_count--;
+			}
+			cookie_found = true;
+			break;
+		}
+	}
+	spin_unlock(&ag->wifistats_cookie_lock);
+
+	if (!cookie_found) {
+		ath12k_dbg(ab, ATH12K_DBG_TELEMETRY, "wifistats: no cookie match, dropping HTT response\n");
+		dev_kfree_skb(stats_entry->skb);
+		kfree(stats_entry);
+		return;
+	}
+
+	/*
+	 * Clone the T2H message buffer and store it in the work list.
+	 * HTT EXT stats responses can span multiple T2H messages; accumulate
+	 * all segments and only schedule the work (NL reply) when the DONE
+	 * bit is set, indicating the last segment has arrived.
+	 */
+	spin_lock(&ag->wifistats_work.list_lock);
+	list_add_tail(&stats_entry->node, &ag->wifistats_work.work_list);
+	spin_unlock(&ag->wifistats_work.list_lock);
+
+	if (done && ag->num_hw > 0 && ag->ah[0])
+		wiphy_work_queue(ag->ah[0]->hw->wiphy,
+				 &ag->wifistats_work.wifistats_nb_work);
+	return;
+
+error:
+	/*
+	 * On allocation failure drain and discard all previously accumulated
+	 * segments for this request so we don't deliver a partial response.
+	 */
+	spin_lock(&ag->wifistats_work.list_lock);
+	while (!list_empty(&ag->wifistats_work.work_list)) {
+		struct ath12k_wifistats_list_entry *e =
+			list_first_entry(&ag->wifistats_work.work_list,
+					 struct ath12k_wifistats_list_entry,
+					 node);
+		dev_kfree_skb(e->skb);
+		list_del(&e->node);
+		kfree(e);
+	}
+	spin_unlock(&ag->wifistats_work.list_lock);
+}
+
+void ath12k_wifistats_htt_ext_stats_handler(struct ath12k_base *ab,
+					    struct sk_buff *skb)
+{
+	struct ath12k_htt_extd_stats_msg *msg;
+	u32 len, stats_info;
+
+	if (skb->len < sizeof(*msg)) {
+		ath12k_err(ab, "wifistats: HTT ext stats skb too short: %d\n",
+			   skb->len);
+		return;
+	}
+
+	msg = (struct ath12k_htt_extd_stats_msg *)skb->data;
+
+	stats_info = le32_to_cpu(msg->info1);
+
+	len = u32_get_bits(stats_info, ATH12K_HTT_T2H_EXT_STATS_INFO1_LENGTH);
+	if (len > skb->len) {
+		ath12k_err(ab, "invalid length %d for HTT stats", len);
+		return;
+	}
+
+	ath12k_wifistats_htt_resp_process(ab, skb);
+}
+
+bool ath12k_is_debugfs_htt_stats_req(struct sk_buff *skb)
+{
+	struct ath12k_htt_extd_stats_msg *msg;
+	u64 cookie;
+
+	if (skb->len < sizeof(*msg))
+		return false;
+
+	msg = (struct ath12k_htt_extd_stats_msg *)skb->data;
+	cookie = le64_to_cpu(msg->cookie);
+
+	if (u64_get_bits(cookie, ATH12K_HTT_STATS_COOKIE_MSB) ==
+			 ATH12K_HTT_STATS_MAGIC_VALUE) {
+		return true;
+	}
+
+	return false;
+}
+
 void ath12k_debugfs_htt_ext_stats_handler(struct ath12k_base *ab,
 					  struct sk_buff *skb)
 {
@@ -16040,12 +16175,6 @@ void ath12k_debugfs_htt_ext_stats_handler(struct ath12k_base *ab,
 
 	msg = (struct ath12k_htt_extd_stats_msg *)skb->data;
 	cookie = le64_to_cpu(msg->cookie);
-
-	if (u64_get_bits(cookie, ATH12K_HTT_STATS_COOKIE_MSB) !=
-			 ATH12K_HTT_STATS_MAGIC_VALUE) {
-		ath12k_warn(ab, "received invalid htt ext stats event\n");
-		return;
-	}
 
 	pdev_id = u64_get_bits(cookie, ATH12K_HTT_STATS_COOKIE_LSB);
 	rcu_read_lock();

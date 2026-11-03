@@ -2787,7 +2787,10 @@ void ath12k_dp_htt_htc_t2h_msg_handler(struct ath12k_base *ab,
 		ath12k_htt_pull_ppdu_stats(ab, skb);
 		break;
 	case HTT_T2H_MSG_TYPE_EXT_STATS_CONF:
-		ath12k_debugfs_htt_ext_stats_handler(ab, skb);
+		if (ath12k_is_debugfs_htt_stats_req(skb))
+			ath12k_debugfs_htt_ext_stats_handler(ab, skb);
+		else
+			ath12k_wifistats_htt_ext_stats_handler(ab, skb);
 		break;
 	case HTT_T2H_MSG_TYPE_BKPRESSURE_EVENT_IND:
 		ath12k_htt_backpressure_event_handler(ab, skb);

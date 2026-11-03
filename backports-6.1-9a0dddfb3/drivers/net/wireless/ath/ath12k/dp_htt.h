@@ -2799,6 +2799,15 @@ struct htt_ext_stats_cfg_params {
 	u32 cfg3;
 };
 
+struct httstats_cmd_req {
+	u32	config_param0;
+	u32	config_param1;
+	u32	config_param2;
+	u32	config_param3;
+	int	cookie;
+	u8	stats_id;
+};
+
 #define ATH12K_HTT_MAC_ADDR_L32_0	GENMASK(7, 0)
 #define ATH12K_HTT_MAC_ADDR_L32_1	GENMASK(15, 8)
 #define ATH12K_HTT_MAC_ADDR_L32_2	GENMASK(23, 16)

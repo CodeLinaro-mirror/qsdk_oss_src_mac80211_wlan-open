@@ -548,7 +548,6 @@ int ath12k_wmi_pdev_enable_telemetry_stats(struct ath12k_base *ab,
 	struct wmi_request_ctrl_path_stats_cmd_fixed_param *param)
 {
        struct ath12k_wmi_pdev *wmi = ar->wmi;
-       enum ath12k_type_req_ctrl_path_stats_id req_id = TYPE_REQ_CTRL_PATH_PMLO_STAT;
 	struct wmi_request_ctrl_path_stats_cmd_fixed_param *cmd;
        u32 pdev_id_array;
        u32 num_pdev_ids = 1;
@@ -570,7 +569,7 @@ int ath12k_wmi_pdev_enable_telemetry_stats(struct ath12k_base *ab,
 
        cmd->stats_id_mask = (1 << WMI_REQ_CTRL_PATH_PMLO_STAT);
 	if (!param) {
-		cmd->request_id = req_id;
+		cmd->request_id = ATH12K_WMI_STATS_MAGIC_VALUE;
 		cmd->action = WMI_REQUEST_CTRL_PATH_STAT_PERIODIC_PUBLISH;
 		cmd->subid = ATH12K_WMI_SUBID_PERIODICITY_1_SEC;
 	} else {
@@ -18738,6 +18737,101 @@ static int ath12k_wmi_ctrl_stats_event_parser(struct ath12k_base *ab,
 	return ret;
 }
 
+static bool ath12k_wmi_stats_check_debugfs_req_id(struct ath12k_base *ab,
+						  struct sk_buff *skb)
+{
+	const struct wmi_tlv *tlv;
+	void *ptr = skb->data;
+
+	if (skb->len < (sizeof(__le32) + TLV_HDR_SIZE)) {
+		ath12k_warn(ab, "wmi ctrl stats event size invalid\n");
+		return false;
+	}
+
+	tlv = ptr;
+	ptr += sizeof(*tlv);
+
+	if (le32_to_cpu(*(__le32 *)ptr) != ATH12K_WMI_STATS_MAGIC_VALUE)
+		return false;
+
+	return true;
+}
+
+static void ath12k_wifistats_wmi_cp_event(struct ath12k_base *ab, struct sk_buff *skb)
+{
+	struct wmi_ctrl_path_stats_event *fixed_param;
+	const struct wmi_tlv *tlv;
+	void *ptr = skb->data;
+	u16 tlv_tag;
+	u32 more, req_id;
+
+	if (!skb->data) {
+		ath12k_warn(ab, "wifistats cp stats event: no data present\n");
+		return;
+	}
+
+	if (skb->len < (sizeof(*fixed_param) + TLV_HDR_SIZE)) {
+		ath12k_warn(ab, "wifistats cp stats event size invalid: len %d\n",
+			    skb->len);
+		return;
+	}
+
+	tlv = ptr;
+	tlv_tag = le32_get_bits(tlv->header, WMI_TLV_TAG);
+	ptr += sizeof(*tlv);
+
+	if (tlv_tag != WMI_TAG_CTRL_PATH_STATS_EV_FIXED_PARAM) {
+		ath12k_warn(ab,
+			    "CP wifistats without fixed param tlv at start, tag: 0x%x\n",
+			    tlv_tag);
+		return;
+	}
+
+	fixed_param = ptr;
+	more = le32_to_cpu(fixed_param->more);
+	req_id = le32_to_cpu(fixed_param->req_id);
+
+	ath12k_dbg(ab, ATH12K_DBG_WMI,
+		   "wifistats cp event req_id %u more %u\n", req_id, more);
+
+	ath12k_wifistats_send_nl_reply(ab, skb);
+}
+
+static void ath12k_wifistats_wmi_halphy_event(struct ath12k_base *ab, struct sk_buff *skb)
+{
+	struct ath12k_wmi_pdev_tpc_stats_event_fixed_params *fixed_param;
+	const struct wmi_tlv *tlv;
+	void *ptr = skb->data;
+	u16 tlv_tag;
+	u32 end_of_event;
+
+	if (!skb->data) {
+		ath12k_warn(ab, "No data present in wifistats halphy event\n");
+		return;
+	}
+	if (skb->len < (sizeof(*fixed_param) + TLV_HDR_SIZE)) {
+		ath12k_warn(ab, "wifistats halphy event size invalid\n");
+		return;
+	}
+
+	tlv = (struct wmi_tlv *)ptr;
+	tlv_tag = le32_get_bits(tlv->header, WMI_TLV_TAG);
+	ptr += sizeof(*tlv);
+
+	if (tlv_tag != WMI_TAG_HALPHY_CTRL_PATH_EVENT_FIXED_PARAM) {
+		ath12k_warn(ab, "wifistats halphy event without fixed param tlv at start\n");
+		return;
+	}
+
+	fixed_param = (struct ath12k_wmi_pdev_tpc_stats_event_fixed_params *)ptr;
+	end_of_event = le32_to_cpu(fixed_param->end_of_event);
+
+	ath12k_dbg(ab, ATH12K_DBG_WMI,
+		   "wifistats halphy event end_of_event %u\n", end_of_event);
+
+	ath12k_wifistats_send_nl_reply(ab, skb);
+}
+
 static void ath12k_wmi_ctrl_path_stats_event(struct ath12k_base *ab, struct sk_buff *skb)
 {
 	struct wmi_ctrl_path_stats_event *fixed_param;
@@ -22238,13 +22332,19 @@ static void ath12k_wmi_op_rx(struct ath12k_base *ab, struct sk_buff *skb)
 		ath12k_wmi_smd_roam_config_event(ab, skb);
 		break;
 	case WMI_HALPHY_STATS_CTRL_PATH_EVENTID:
-		ath12k_wmi_process_tpc_stats(ab, skb);
+		if (ath12k_wmi_stats_check_debugfs_req_id(ab, skb))
+			ath12k_wmi_process_tpc_stats(ab, skb);
+		else
+			ath12k_wifistats_wmi_halphy_event(ab, skb);
 		break;
 	case WMI_OFFCHAN_DATA_TX_COMPLETION_EVENTID:
 		ath12k_offchan_tx_completion_event(ab, skb);
 		break;
 	case WMI_CTRL_PATH_STATS_EVENTID:
-		ath12k_wmi_ctrl_path_stats_event(ab, skb);
+		if (ath12k_wmi_stats_check_debugfs_req_id(ab, skb))
+			ath12k_wmi_ctrl_path_stats_event(ab, skb);
+		else
+			ath12k_wifistats_wmi_cp_event(ab, skb);
 		break;
 	case WMI_11D_NEW_COUNTRY_EVENTID:
 		ath12k_reg_11d_new_cc_event(ab, skb);
@@ -22899,7 +22999,7 @@ int ath12k_wmi_send_tpc_stats_request(struct ath12k *ar,
 	cmd->stats_id_mask = cpu_to_le32(WMI_REQ_CTRL_PATH_PDEV_TX_STAT);
 	cmd->action = cpu_to_le32(WMI_REQUEST_CTRL_PATH_STAT_GET);
 	cmd->subid = cpu_to_le32(tpc_stats_type);
-
+	cmd->request_id = cpu_to_le32(ATH12K_WMI_STATS_MAGIC_VALUE);
 	ptr = skb->data + sizeof(*cmd);
 
 	/* The below TLV arrays optionally follow this fixed param TLV structure
