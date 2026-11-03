@@ -1521,6 +1521,11 @@ static ssize_t ath12k_write_file_enable_cfr(struct file *file,
 		goto out;
 	}
 
+	if (ath12k_scan_radio_supported(ar->pdev)) {
+		ret = -EOPNOTSUPP;
+		goto out;
+	}
+
 	if (ar->cfr.cfr_enabled == enable_cfr) {
 		ret = count;
 		goto out;
@@ -2506,6 +2511,14 @@ ath12k_cfr_set_rcc_capture_mode(struct ath12k *ar,
 				enum qca_wlan_vendor_cfr_capture_type type,
 				bool enable)
 {
+	/* Reject NDPA_NDP Directed filter mode enablement on scan radio */
+	if (enable && ath12k_scan_radio_supported(ar->pdev) &&
+	    type == QCA_WLAN_VENDOR_CFR_DIRECT_NDPA_NDP) {
+		ath12k_err(ar->ab,
+			   "NDPA NDP Directed filter not supported on scan radio");
+		return -EOPNOTSUPP;
+	}
+
 	switch (type) {
 	case QCA_WLAN_VENDOR_CFR_TA_RA:
 		ar->cfr.rcc_param.m_ta_ra_filter = enable;

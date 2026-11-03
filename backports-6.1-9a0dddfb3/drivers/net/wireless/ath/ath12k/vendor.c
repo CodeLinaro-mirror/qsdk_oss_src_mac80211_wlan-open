@@ -1619,6 +1619,11 @@ static int ath12k_vendor_peer_cfr_handler(struct wiphy *wiphy,
 	version = nla_get_u8(tb[QCA_WLAN_VENDOR_ATTR_PEER_CFR_VERSION]);
 
 	if (version == 1) {
+		if (ath12k_scan_radio_supported(ar->pdev)) {
+			ath12k_err(ar->ab,
+				   "Periodic CFR not supported on scan radio");
+			return -EOPNOTSUPP;
+		}
 		spin_lock_bh(&ar->cfr.lock);
 		if (ar->cfr.rcc_enabled) {
 			ath12k_err(ar->ab,
