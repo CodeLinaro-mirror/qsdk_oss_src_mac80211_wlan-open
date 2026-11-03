@@ -2071,7 +2071,6 @@ struct ath12k_chan_info {
 };
 
 #define ATH12K_MIN_ACTIVE_CHIP_FOR_BYPASS 2
-#define ATH12K_WSI_BYPASS_MIN_CHIP 1
 enum ath12k_wsi_bypass_action {
 	ATH12K_WSI_BYPASS_DEFAULT,
 	ATH12K_WSI_BYPASS_REMOVE_DEVICE,
