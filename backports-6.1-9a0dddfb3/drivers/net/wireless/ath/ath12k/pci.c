@@ -1404,6 +1404,32 @@ int ath12k_pci_get_link_status(struct pci_dev *pdev, u16 *speed, u16 *width)
 	return 0;
 }
 
+#ifdef PLATFORM_SDX
+static void ath12k_pci_pm_relax(void *data)
+{
+	pm_relax(data);
+}
+
+static void ath12k_pci_hold_wakeup_vote(struct ath12k_base *ab,
+					struct pci_dev *pdev)
+{
+	int rc = device_init_wakeup(&pdev->dev, true);
+
+	if (rc) {
+		ath12k_warn(ab, "failed to init wakeup source: %d, system PM suspend may not be blocked\n",
+			    rc);
+		return;
+	}
+
+	pm_stay_awake(&pdev->dev);
+	rc = devm_add_action_or_reset(&pdev->dev, ath12k_pci_pm_relax,
+				      &pdev->dev);
+	if (rc)
+		ath12k_warn(ab, "failed to register PM relax action: %d, wakeup vote may leak\n",
+			    rc);
+}
+#endif
+
 static int ath12k_pci_probe(struct pci_dev *pdev,
 			    const struct pci_device_id *pci_dev)
 {
@@ -1453,6 +1479,14 @@ static int ath12k_pci_probe(struct pci_dev *pdev,
 	ab->msi.config = &ath12k_wifi7_msi_config[ATH12K_MSI_CONFIG_PCI];
 	pci_set_drvdata(pdev, ab);
 	spin_lock_init(&ab_pci->window_lock);
+
+#ifdef PLATFORM_SDX
+	/* EP does not respond to MHI RESET/START during PM suspend — hold
+	 * a permanent wakeup vote so dpm_suspend() aborts before reaching
+	 * the qcom_mhi_qrtr IPCR suspend callback.
+	 */
+	ath12k_pci_hold_wakeup_vote(ab, pdev);
+#endif
 
 	ret = ath12k_pci_claim(ab_pci, pdev);
 	if (ret) {
