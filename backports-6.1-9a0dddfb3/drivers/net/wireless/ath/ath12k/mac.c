@@ -21968,6 +21968,11 @@ int ath12k_mac_start(struct ath12k *ar)
 		ret = 0;
 	}
 
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_boot_kpi_extn("M - ath12k radio %u mac start complete",
+			     ar->radio_idx);
+#endif
+
 	return 0;
 err:
 
