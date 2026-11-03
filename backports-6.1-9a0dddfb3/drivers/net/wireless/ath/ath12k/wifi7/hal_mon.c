@@ -4596,6 +4596,7 @@ ath12k_wifi7_hal_mon_tx_parse_status_tlv(struct ath12k_hal *hal,
 		u16 num_users = 0;
 		u8  i = 0;
 		const struct hal_tx_mon_phy_desc *phy_desc = tlv_data;
+		bool short_pre;
 
 		info[0] = __le32_to_cpu(phy_desc->info0);
 		info[1] = __le32_to_cpu(phy_desc->info1);
@@ -4620,6 +4621,8 @@ ath12k_wifi7_hal_mon_tx_parse_status_tlv(struct ath12k_hal *hal,
 				       HAL_TX_MON_PHY_DESC_INFO1_STBC);
 		is_triggered = u32_get_bits(info[2],
 					    HAL_TX_MON_PHY_DESC_INFO2_TRIGERRED);
+		short_pre = u32_get_bits(info[0],
+					 HAL_TX_MON_PHY_DESC_INFO0_DOT11B_PREAMBLE_TYPE);
 
 		if (!is_triggered) {
 			bandwidth = u32_get_bits(info[0],
@@ -4636,6 +4639,7 @@ ath12k_wifi7_hal_mon_tx_parse_status_tlv(struct ath12k_hal *hal,
 		he_ppdu_subtype = u32_get_bits(info[3],
 					       HAL_TX_MON_PHY_DESC_INFO3_HE_PPDU_SUBTYPE);
 
+		tx_ppdu_info->rx_status.short_preamble = !short_pre;
 		tx_ppdu_info->rx_status.preamble_type = pkt_type;
 		tx_ppdu_info->rx_status.ltf_size = ltf_size;
 		tx_ppdu_info->rx_status.is_stbc = is_stbc;

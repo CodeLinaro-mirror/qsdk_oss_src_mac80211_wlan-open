@@ -1142,6 +1142,7 @@ struct hal_tx_mon_user_desc_per_user {
 #define HAL_TX_MON_PHY_DESC_INFO3_CP_SETTING            GENMASK(12, 11)
 #define HAL_TX_MON_PHY_DESC_INFO3_HE_PPDU_SUBTYPE	GENMASK(14, 13)
 #define HAL_TX_MON_PHY_DESC_INFO3_LTF_SIZE		GENMASK(20, 19)
+#define HAL_TX_MON_PHY_DESC_INFO0_DOT11B_PREAMBLE_TYPE	BIT(20)
 
 struct hal_tx_mon_phy_desc {
 	__le32 info0;
