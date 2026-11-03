@@ -3039,8 +3039,9 @@ int ath12k_wifi8_dp_rx_flow_add_entry(struct ath12k_dp *dp,
 	if (flow_info->use_ppe) {
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 		flow.service_code = PPE_DRV_SC_SPF_BYPASS;
-		if (ath12k_ppeds_pkt_pre_hdr_mode >= 0 &&
-			ath12k_ppeds_pkt_pre_hdr_mode  < PPEDS_CLASSIFY_READ_FULL_PKT)
+		if (flow_info->force_full_packet)
+			flow.ppe_classify_read_hint = PPEDS_CLASSIFY_READ_FULL_PKT;
+		else if (ath12k_ppeds_pkt_pre_hdr_mode < PPEDS_CLASSIFY_READ_FULL_PKT)
 			flow.ppe_classify_read_hint = ath12k_ppeds_pkt_pre_hdr_mode;
 		else
 			flow.ppe_classify_read_hint = PPEDS_CLASSIFY_READ_FULL_PKT;

@@ -1135,6 +1135,8 @@ ath12k_dp_rx_ppeds_fse_update_flow_info(struct ath12k_base *ab,
 	tuple_info->src_port = ppe_tuple->src_port;
 	tuple_info->dest_port = ppe_tuple->dest_port;
 	tuple_info->l4_protocol = ppe_tuple->protocol;
+	flow_info->force_full_packet =
+		!!(ppe_flow_info->flags & PPE_DRV_FSE_FULL_PACKET);
 	flow_info->fse_metadata =
 		u32_replace_bits(flow_info->fse_metadata, ppe_flow_info->vp_num,
 				 ATH12K_DP_RX_FSE_FL_VP_NUM_MASK);

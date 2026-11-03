@@ -657,7 +657,8 @@ struct rx_flow_info {
 	u8 ring_id;
 	u8 is_addr_ipv4	:1,
 	   use_ppe	:1,
-	   drop		:1;
+	   drop		:1,
+	   force_full_packet :1;
 };
 
 struct ath12k_rx_smd_ctx_per_tid {
