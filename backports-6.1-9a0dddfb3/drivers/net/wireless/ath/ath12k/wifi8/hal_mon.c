@@ -6166,12 +6166,12 @@ ath12k_wifi8_hal_mon_tx_parse_rx_frame_bitmap_ack
 			       HAL_TX_MON_RX_1K_FBM_ACK_INFO1_ADDR1_31_0);
 	addr_16 = u32_get_bits(info[2],
 			       HAL_TX_MON_RX_1K_FBM_ACK_INFO2_ADDR1_47_32);
-	ath12k_hal_mon_get_mac_addr(addr_32, addr_16, status_info->addr1, true);
+	ath12k_hal_mon_get_mac_addr(addr_32, addr_16, status_info->addr2, true);
 	addr_16 = u32_get_bits(info[2],
 			       HAL_TX_MON_RX_1K_FBM_ACK_INFO2_ADDR2_15_0);
 	addr_32 = u32_get_bits(info[3],
 			       HAL_TX_MON_RX_1K_FBM_ACK_INFO3_ADDR2_47_16);
-	ath12k_hal_mon_get_mac_addr(addr_32, addr_16, status_info->addr2, false);
+	ath12k_hal_mon_get_mac_addr(addr_32, addr_16, status_info->addr1, false);
 
 	usr->start_seq = u32_get_bits(info[4],
 				      HAL_TX_MON_RX_1K_FBM_ACK_INFO4_BA_TS_SEQ);
