@@ -91,6 +91,8 @@ static int ath12k_telemetry_create_destroy_peer_agent(struct ath12k_base *ab,
 	else
 		ether_addr_copy(peer_obj.peer_mld_mac_addr, peer->ml_addr);
 	peer_obj.peer_id = ath12k_dp_link_peer_get_peer_id(ab, peer);
+	peer_obj.dp_peer_id = peer->dp_peer ?
+		peer->dp_peer->peer_id : peer_obj.peer_id;
 	peer_obj.hw_link_id = peer->hw_link_id;
 
 	/* Populate extended peer state. */
@@ -721,6 +723,8 @@ static int ath12k_telemetry_peer_agent_update(struct ath12k_base *ab,
 	else
 		ether_addr_copy(peer_obj.peer_mld_mac_addr, peer->ml_addr);
 	peer_obj.peer_id = ath12k_dp_link_peer_get_peer_id(ab, peer);
+	peer_obj.dp_peer_id = peer->dp_peer ?
+		peer->dp_peer->peer_id : peer_obj.peer_id;
 	peer_obj.hw_link_id = peer->hw_link_id;
 
 	/* Populate extended peer state. */
