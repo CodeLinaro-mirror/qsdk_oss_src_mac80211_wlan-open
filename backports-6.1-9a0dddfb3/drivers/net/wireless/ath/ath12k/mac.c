@@ -29834,6 +29834,7 @@ void ath12k_mac_op_link_sta_statistics(struct ieee80211_hw *hw,
 	if (rate_info.txrate.legacy || rate_info.txrate.nss) {
 		if (rate_info.txrate.legacy) {
 			link_sinfo->txrate.legacy = rate_info.txrate.legacy;
+			link_sinfo->txrate.flags = 0;
 		} else {
 			link_sinfo->txrate.mcs = rate_info.txrate.mcs;
 			link_sinfo->txrate.nss = rate_info.txrate.nss;
@@ -30034,6 +30035,7 @@ void ath12k_mac_op_sta_statistics(struct ieee80211_hw *hw,
 	if (rate_info.txrate.legacy || rate_info.txrate.nss) {
 		if (rate_info.txrate.legacy) {
 			sinfo->txrate.legacy = rate_info.txrate.legacy;
+			sinfo->txrate.flags = 0;
 		} else {
 			sinfo->txrate.mcs = rate_info.txrate.mcs;
 			sinfo->txrate.nss = rate_info.txrate.nss;
