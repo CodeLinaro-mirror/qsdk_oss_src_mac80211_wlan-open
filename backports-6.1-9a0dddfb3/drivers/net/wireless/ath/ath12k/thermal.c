@@ -740,10 +740,8 @@ void ath12k_thermal_unregister(struct ath12k_base *sc)
 
 		snprintf(pdev_name, sizeof(pdev_name), "%s%d", "cooling_device",
 			 ar->hw_link_id);
-		if (ar->thermal.hwmon_dev) {
-			hwmon_device_unregister(ar->thermal.hwmon_dev);
+		if (ar->thermal.hwmon_dev)
 			ar->thermal.hwmon_dev = NULL;
-		}
 		sysfs_remove_link(&hw->wiphy->dev.kobj, pdev_name);
 		thermal_cooling_device_unregister(ar->thermal.cdev);
 	}
