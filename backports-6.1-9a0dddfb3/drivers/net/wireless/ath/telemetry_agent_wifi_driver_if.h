@@ -115,6 +115,7 @@ struct agent_peer_obj {
 	bool ext_rate_link_enabled;
 	u8   ieee_link_id;
 	u8   primary_link_id;
+	u16  dp_peer_id;
 };
 
 enum agent_notification_event {
