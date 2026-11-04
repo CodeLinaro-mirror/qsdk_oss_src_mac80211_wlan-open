@@ -244,6 +244,7 @@ static int ath12k_wifi8_wsi_bypass_add(struct ath12k_base *ab,
 			bypass_ar->pdev_suspend = false;
 			ag->wsi_remap_in_progress = false;
 			atomic_set(&ab->wsi_remap_in_progress, 0);
+			atomic_set(&ag->accept_cmd, 1);
 			return ret;
 		}
 
