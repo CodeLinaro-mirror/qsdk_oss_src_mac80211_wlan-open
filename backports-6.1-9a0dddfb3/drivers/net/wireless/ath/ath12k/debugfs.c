@@ -1167,7 +1167,8 @@ static ssize_t ath12k_debugfs_dump_device_dp_stats(struct file *file,
 			"Invalid_Cookie", "Invalid_Push_reason",
 			"Invalid_hw_id", "Null_Partner_dp", "Process_Null_Partner_dp",
 			"Null_Pdev", "Null_ar", "CAC_Running", "Scatter_Gather",
-			"Invalid_NWifi_Hdr_len", "REO_Generic", "RXDMA_Generic"};
+			"Invalid_NWifi_Hdr_len", "REO_Generic", "RXDMA_Generic",
+			"Null_Q_Handling_failed"};
 
 	static const char *wbm_rel_src[HAL_WBM_REL_SRC_MODULE_MAX] = {
                         "TQM", "Rxdma", "Reo", "FW", "SW" };
