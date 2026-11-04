@@ -2020,6 +2020,7 @@ void ath12k_smd_update_ctx_to_stack(struct ath12k_smd_info *smd_info,
 	struct wireless_skb_ext *ctx_ext;
 	struct ath12k_sta *ahsta;
 	struct sk_buff *mmpdu;
+	struct ath12k_smd_ctx *saved_drv_ctx = NULL;
 
 	lockdep_assert_held(&smd_info->smd_lock);
 	lockdep_assert_held(&req->lock);
@@ -2045,12 +2046,14 @@ deliver:
 	spin_unlock_bh(&req->lock);
 	spin_unlock_bh(&smd_info->smd_lock);
 
+	if (i80211_ctx)
+		saved_drv_ctx = i80211_ctx->drv_ctx;
+
 	rcu_read_lock();
 	ieee80211_rx_ni(ahsta->ahvif->ah->hw, mmpdu);
 	rcu_read_unlock();
 
-	if (i80211_ctx)
-		kfree(i80211_ctx->drv_ctx);
+	kfree(saved_drv_ctx);
 }
 
 void ath12k_smd_update_ctx_for_user(struct ath12k_smd_info *smd_info,
