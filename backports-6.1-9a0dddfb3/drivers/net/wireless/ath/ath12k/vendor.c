@@ -21445,8 +21445,6 @@ ath12k_dp_rx_update_pdev_protocol_tag(struct wiphy *wiphy,
 
 	param.opcode           = op_code;
 	param.route_type_bmap  = BIT(proto_type);
-	param.dst_ring_handler = ATH12K_WMI_PKTROUTE_USE_FSE;
-	param.dst_ring         = 1;
 	/* Encode proto_type in meta_data (PROP approach): firmware stamps
 	 * proto_type + offset in cce_metadata; RX path decodes proto_type with
 	 * O(1) subtraction and retrieves the full u16 user tag from the host
@@ -21469,12 +21467,41 @@ ath12k_dp_rx_update_pdev_protocol_tag(struct wiphy *wiphy,
 			continue;
 
 		ar = arvif->ar;
+
+		/* EAP already has a baseline CCE rule from ath12k_mac_start()
+		 * using dst_ring_rdi/USE_CCE - reuse it instead of USE_FSE/
+		 * ring 1, which would silently overwrite and break EAPOL.
+		 * dp_rx_err_rdi is chip-dependent, so read it from ar->ab.
+		 */
+		if (proto_type == ATH12K_PKT_TYPE_EAP) {
+			param.dst_ring_handler = ATH12K_WMI_PKTROUTE_USE_CCE;
+			param.dst_ring         = ar->ab->hal.hal_params->dp_rx_err_rdi;
+		} else {
+			param.dst_ring_handler = ATH12K_WMI_PKTROUTE_USE_FSE;
+			param.dst_ring         = 1;
+		}
+
 		ret = ath12k_wmi_send_pdev_pkt_route(ar, &param);
 		if (ret) {
 			ath12k_warn(ar->ab,
 				    "rx_protocol_tag: WMI failed link%u op=%u proto=%u tag=0x%04x ret=%d\n",
 				    link_id, op_code, proto_type, tag_value, ret);
 			continue;
+		}
+
+		/* DEL on EAP also removes the baseline EAPOL route from
+		 * ath12k_mac_start() - re-add it so EAPOL keeps working.
+		 */
+		if (op_code == ATH12K_WMI_PKTROUTE_DEL &&
+		    proto_type == ATH12K_PKT_TYPE_EAP) {
+			ret = ath12k_dp_rx_pkt_type_filter(ar, ATH12K_PKT_TYPE_EAP,
+							   ATH12K_ROUTE_EAP_METADATA);
+			if (ret) {
+				ath12k_warn(ar->ab,
+					    "rx_protocol_tag: failed to restore baseline EAP route link%u ret=%d\n",
+					    link_id, ret);
+				continue;
+			}
 		}
 
 		dp_pdev = &ar->dp;
