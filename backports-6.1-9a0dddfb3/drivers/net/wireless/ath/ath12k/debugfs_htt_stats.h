@@ -490,6 +490,7 @@ enum ath12k_dbg_htt_ext_stats_type {
 	ATH12K_DBG_HTT_STATS_REGULATORY				= 83,
 	ATH12K_DBG_HTT_DBG_EXT_STATS_DPD_STATS_EXT		= 85,
 	ATH12K_DBG_HTT_DBG_EXT_STATS_PHY_DPD_TPC		= 87,
+	ATH12K_DBG_HTT_DBG_EXT_STATS_RX_EXT			= 88,
 
 	/* keep this last */
 	ATH12K_DBG_HTT_NUM_EXT_STATS,
@@ -735,6 +736,7 @@ enum ath12k_dbg_htt_tlv_tag {
 	HTT_STATS_PHY_DPD_DEBUG_V1_TAG                  = 266,
 	HTT_STATS_PHY_TPC_DEBUG_V1_TAG                  = 267,
 	HTT_STATS_PHY_NF_SUBBAND_TAG			= 268,
+	HTT_STATS_RX_EXT_TAG				= 269,
 	HTT_STATS_MAX_TAG,
 };
 
@@ -7460,6 +7462,28 @@ struct ath12k_htt_phy_tpc_debug_chain_tlv {
 	__le32 temp_per_chain__cal_cmd__cal_time;
 	/* BIT[7:0]=cal_result, BIT[31:8]=reserved */
 	__le32 cal_result__reserved;
+} __packed;
+
+/* RX extended debug stats */
+#define ATH12K_HTT_RX_EXT_MCS_M        0x000000ff
+#define ATH12K_HTT_RX_EXT_RX_PREAMB_M  0x0000ff00
+#define ATH12K_HTT_RX_EXT_BW_M         0x00ff0000
+#define ATH12K_HTT_RX_EXT_MCS_GET(_var) \
+	(((_var) & ATH12K_HTT_RX_EXT_MCS_M) >> 0)
+#define ATH12K_HTT_RX_EXT_RX_PREAMB_GET(_var) \
+	(((_var) & ATH12K_HTT_RX_EXT_RX_PREAMB_M) >> 8)
+#define ATH12K_HTT_RX_EXT_BW_GET(_var) \
+	(((_var) & ATH12K_HTT_RX_EXT_BW_M) >> 16)
+
+#define ATH12K_HTT_RX_EXT_NUM_SPATIAL_STREAMS		8
+#define ATH12K_HTT_RX_EXT_MAX_PILOTS_PER_NSS		64
+
+struct ath12k_htt_stats_rx_ext_tlv {
+	__le32 dword_rx_params;
+	__le32 nss;
+	__le32 rssi_comb_in_dbm;
+	s8 rx_pilot_evm_db[ATH12K_HTT_RX_EXT_NUM_SPATIAL_STREAMS]
+			   [ATH12K_HTT_RX_EXT_MAX_PILOTS_PER_NSS];
 } __packed;
 
 #endif

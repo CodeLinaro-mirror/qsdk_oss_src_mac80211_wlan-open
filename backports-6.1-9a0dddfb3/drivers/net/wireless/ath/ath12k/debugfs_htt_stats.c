@@ -15249,6 +15249,50 @@ static void ath12k_htt_print_phy_tpc_debug_tlv(const void *tag_buf, u16 tag_len,
 	stats_req->buf_len = len;
 }
 
+static void ath12k_htt_print_rx_ext_tlv(const void *tag_buf, u16 tag_len,
+					struct debug_htt_stats_req *stats_req)
+{
+	const struct ath12k_htt_stats_rx_ext_tlv *htt_stats_buf = tag_buf;
+	u32 buf_len = ATH12K_HTT_STATS_BUF_SIZE;
+	u32 word, len = stats_req->buf_len;
+	u8 *buf = stats_req->buf, i, j;
+
+	if (tag_len < sizeof(*htt_stats_buf))
+		return;
+
+	word = le32_to_cpu(htt_stats_buf->dword_rx_params);
+	len += scnprintf(buf + len, buf_len - len,
+			 "HTT_STATS_RX_EXT_TLV:\n");
+	len += scnprintf(buf + len, buf_len - len,
+			 "RX LAST PACKET INFO\n");
+	len += scnprintf(buf + len, buf_len - len, "MCS: %u\n",
+			 ATH12K_HTT_RX_EXT_MCS_GET(word));
+	len += scnprintf(buf + len, buf_len - len,
+			 "RX Preamble Type: %u\n",
+			 ATH12K_HTT_RX_EXT_RX_PREAMB_GET(word));
+	len += scnprintf(buf + len, buf_len - len, "BW: %u\n",
+			 ATH12K_HTT_RX_EXT_BW_GET(word));
+	len += scnprintf(buf + len, buf_len - len, "NSS: %u\n",
+			 le32_to_cpu(htt_stats_buf->rssi_comb_in_dbm) ?
+			 le32_to_cpu(htt_stats_buf->nss) + 1 : 0);
+	len += scnprintf(buf + len, buf_len - len,
+			 "RSSI Combined (dBm): %d\n",
+			 (s32)le32_to_cpu(htt_stats_buf->rssi_comb_in_dbm));
+	len += scnprintf(buf + len, buf_len - len,
+			 "RX Pilot EVM (dB):\n");
+
+	for (i = 0; i < ATH12K_HTT_RX_EXT_NUM_SPATIAL_STREAMS; i++) {
+		for (j = 0; j < ATH12K_HTT_RX_EXT_MAX_PILOTS_PER_NSS; j++) {
+			len += scnprintf(buf + len, buf_len - len,
+					 "  rx_pilot_evm_dB[%u][%u] = %d\n",
+					 i, j,
+					 htt_stats_buf->rx_pilot_evm_db[i][j]);
+		}
+	}
+
+	stats_req->buf_len = len;
+}
+
 static int ath12k_dbg_htt_ext_stats_parse(struct ath12k_base *ab,
 					  struct ath12k_pdev_dp *dp_pdev,
 					  u16 tag, u16 len, const void *tag_buf,
@@ -16019,6 +16063,9 @@ static int ath12k_dbg_htt_ext_stats_parse(struct ath12k_base *ab,
 
 	case HTT_STATS_PHY_NF_SUBBAND_TAG:
 		ath12k_htt_print_phy_nf_subband_tlv(tag_buf, len, stats_req);
+		break;
+	case HTT_STATS_RX_EXT_TAG:
+		ath12k_htt_print_rx_ext_tlv(tag_buf, len, stats_req);
 		break;
 	default:
 		break;
