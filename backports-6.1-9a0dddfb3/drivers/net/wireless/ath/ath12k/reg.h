@@ -154,7 +154,7 @@ struct ath12k_afc_freq_obj {
 
 struct ath12k_chan_eirp_obj {
 	u8 cfi;
-	u16 eirp_power;
+	s16 eirp_power;
 };
 
 struct ath12k_afc_chan_obj {
