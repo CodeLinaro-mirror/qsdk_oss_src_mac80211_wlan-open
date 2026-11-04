@@ -8222,7 +8222,9 @@ enum wmi_ctrl_path_cal_type_id {
 	WMI_CTRL_PATH_STATS_CAL_TYPE_PEF,
 	WMI_CTRL_PATH_STATS_CAL_TYPE_PADROOP,
 	WMI_CTRL_PATH_STATS_CAL_TYPE_SELFCALTPC,
-	/* IDs 25 to 254 for future use*/
+	WMI_CTRL_PATH_STATS_CAL_TYPE_RXSPUR,
+	WMI_CTRL_PATH_STATS_CAL_TYPE_PDADC,
+	/* IDs 27 to 254 for future use*/
 	WMI_CTRL_PATH_STATS_CAL_TYPE_INVALID = 0xff,
 };
 
@@ -8279,6 +8281,10 @@ wmi_ctrl_path_cal_type_id_to_name(u8 type_id) {
 		return "PADROOP";
 	case WMI_CTRL_PATH_STATS_CAL_TYPE_SELFCALTPC:
 		return "SELFCALTPC";
+	case WMI_CTRL_PATH_STATS_CAL_TYPE_RXSPUR:
+		return "RXSPUR";
+	case WMI_CTRL_PATH_STATS_CAL_TYPE_PDADC:
+		return "PDADC";
 	case WMI_CTRL_PATH_STATS_CAL_TYPE_INVALID:
 		break;
 	}

@@ -438,42 +438,47 @@ static int print_cal_stats(char *buf, int size, void *stats_ptr)
 	struct wmi_ctrl_path_cal_stats *cal_stats = stats_ptr;
 	int len = 0;
 
-	len += scnprintf(buf + len, size - len, "WMI_CTRL_PATH_CAL_STATS\n");
-	len += scnprintf(buf + len, size - len,
-			"%-25s %-25s %-17s %-16s %-16s %-16s\n",
-			"cal_profile", "cal_type",
-			"cal_triggered_cnt", "cal_fail_cnt",
-			"cal_fcs_cnt", "cal_fcs_fail_cnt");
-
 	cal_prof_mask = FIELD_GET(WMI_CTRL_PATH_CAL_PROF_MASK,
 				cal_stats->cal_info);
-	if (cal_prof_mask == WMI_CTRL_PATH_STATS_CAL_PROFILE_INVALID)
-		return len;
-
-	cal_type_mask = FIELD_GET(WMI_CTRL_PATH_CAL_TYPE_MASK,
-			cal_stats->cal_info);
 	is_periodic_cal = FIELD_GET(WMI_CTRL_PATH_IS_PERIODIC_CAL,
 				cal_stats->cal_info);
 
-
+	if (cal_prof_mask == WMI_CTRL_PATH_STATS_CAL_PROFILE_INVALID) {
 		if (!is_periodic_cal) {
 			len += scnprintf(buf + len, size - len,
-			   "%-25s %-25s %-17d %-16d %-16d %-16d\n",
-			   wmi_ctrl_path_cal_prof_id_to_name(cal_prof_mask),
-			   wmi_ctrl_path_cal_type_id_to_name(cal_type_mask),
-			   cal_stats->cal_triggered_cnt,
-			   cal_stats->cal_fail_cnt,
-			   cal_stats->cal_fcs_cnt,
-			   cal_stats->cal_fcs_fail_cnt);
-		} else {
+					"WMI CAL STATS (pdev=%u):\n",
+					cal_stats->pdev_id);
 			len += scnprintf(buf + len, size - len,
-			   "%-25s %-25s %-17d %-16d %-16d %-16d\n",
-			   "PERIODIC_CAL",
-			   wmi_ctrl_path_periodic_cal_type_id_to_name(cal_type_mask),
-			   cal_stats->cal_triggered_cnt,
-			   cal_stats->cal_fail_cnt,
-			   cal_stats->cal_fcs_cnt,
-			   cal_stats->cal_fcs_fail_cnt);
+					"%-16s %-20s %6s %6s %6s %8s\n",
+					"PROFILE", "TYPE",
+					"TRIG", "FAIL", "FCS", "FCS_FAIL");
+			len += scnprintf(buf + len, size - len,
+					"-------------------------------------------------------------------\n");
+		}
+		return len;
+	}
+
+	cal_type_mask = FIELD_GET(WMI_CTRL_PATH_CAL_TYPE_MASK,
+				  cal_stats->cal_info);
+
+	if (!is_periodic_cal) {
+		len += scnprintf(buf + len, size - len,
+				"%-16s %-20s %6u %6u %6u %8u\n",
+				wmi_ctrl_path_cal_prof_id_to_name(cal_prof_mask),
+				wmi_ctrl_path_cal_type_id_to_name(cal_type_mask),
+				cal_stats->cal_triggered_cnt,
+				cal_stats->cal_fail_cnt,
+				cal_stats->cal_fcs_cnt,
+				cal_stats->cal_fcs_fail_cnt);
+	} else {
+		len += scnprintf(buf + len, size - len,
+				"%-16s %-20s %6u %6u %6u %8u\n",
+				"PERIODIC_CAL",
+				wmi_ctrl_path_periodic_cal_type_id_to_name(cal_type_mask),
+				cal_stats->cal_triggered_cnt,
+				cal_stats->cal_fail_cnt,
+				cal_stats->cal_fcs_cnt,
+				cal_stats->cal_fcs_fail_cnt);
 	}
 
 	return len;
@@ -4380,7 +4385,12 @@ static ssize_t ath12k_read_all_wmi_ctrl_path_stats(struct file *file,
 					       size_t count, loff_t *ppos)
 {
 	struct wmi_ctrl_path_stats_list *stats, *tmp;
+	struct wmi_ctrl_path_cal_stats *cal;
 	struct ath12k *ar = file->private_data;
+	u8 cal_prev_prof = WMI_CTRL_PATH_STATS_CAL_PROFILE_INVALID;
+	u8 prof, is_per;
+	bool cal_in_periodic = false;
+	bool cal_started = false;
 	int ret_val = 0;
 	const int size = 2048;
 	int len = 0;
@@ -4439,6 +4449,26 @@ static ssize_t ath12k_read_all_wmi_ctrl_path_stats(struct file *file,
 			len += print_pdev_stats(buf + len, size - len, stats->stats_ptr);
 			break;
 		case WMI_CTRL_PATH_CAL_STATS:
+			cal = stats->stats_ptr;
+			prof = FIELD_GET(WMI_CTRL_PATH_CAL_PROF_MASK,
+					 cal->cal_info);
+			is_per = FIELD_GET(WMI_CTRL_PATH_IS_PERIODIC_CAL,
+					   cal->cal_info);
+
+			if (prof != WMI_CTRL_PATH_STATS_CAL_PROFILE_INVALID) {
+				if (is_per) {
+					if (!cal_in_periodic && cal_started)
+						len += scnprintf(buf + len, size - len,
+								"-------------------------------------------------------------------\n");
+					cal_in_periodic = true;
+				} else if (prof != cal_prev_prof) {
+					if (cal_started)
+						len += scnprintf(buf + len, size - len,
+								"-------------------------------------------------------------------\n");
+					cal_prev_prof = prof;
+					cal_started = true;
+				}
+			}
 			len += print_cal_stats(buf + len, size - len, stats->stats_ptr);
 			break;
 		case WMI_CTRL_PATH_BTCOEX_STATS:
