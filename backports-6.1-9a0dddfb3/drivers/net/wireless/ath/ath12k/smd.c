@@ -2013,6 +2013,75 @@ void ath12k_smd_ctx_to_ieee80211_ctx(struct ath12k_smd_ctx *ctx,
 }
 EXPORT_SYMBOL(ath12k_smd_ctx_to_ieee80211_ctx);
 
+static void ath12k_smd_pn_add(u8 *pn, u8 pn_len, u64 offset)
+{
+	int i;
+
+	for (i = 0; i < pn_len && offset; i++) {
+		offset += pn[i];
+		pn[i] = offset & 0xff;
+		offset >>= 8;
+	}
+}
+
+/* SAP may still transmit or drain packets on data TIDs after the DL TX PN
+ * snapshot is taken for transfer to the TAP during EXEC. Since the DL PN is
+ * shared across data TIDs, advance the standard data ctx->dl.pn by the max
+ * possible BA window multiplied by the exported data TIDs. Advance the DL
+ * management PN in the vendor context by a fixed management PN gap.
+ */
+static u16 ath12k_smd_apply_exec_dl_pn_offset(struct ath12k_smd_ctx_req *req)
+{
+	u16 ba_win_sz = ATH12K_SMD_BA_WIN_SIZE_MAX;
+	struct ath12k_smd_ctx *ctx = &req->ctx;
+	u16 dl_mgmt_sn_offset = 0;
+	u32 dl_pn_offset = 0;
+	u32 data_tid_count;
+	u8 tid;
+
+	if (req->type != IEEE80211_UHR_LINK_RECONF_TYPE_ST_EXEC)
+		return 0;
+
+	/*
+	 * Derive mgmt offset for PN (the same applies to SN as well)
+	 *
+	 * Take the minimum of all data BA window sizes; if BA not setup, take 1024
+	 * as default.
+	 */
+	for_each_set_bit(tid, ctx->dl.valid_tid_bmap, IEEE80211_SMD_CTX_NUM_TIDS) {
+		u16 buf_size_base = ctx->dl.ba[tid].buffer_size;
+		u16 buf_size_ext = ctx->dl.ba[tid].ext_buffer_size;
+		u16 full_buf_size = ath12k_smd_ctx_decode_ba_buf_size(buf_size_base,
+								      buf_size_ext);
+		if (!full_buf_size)
+			full_buf_size = ATH12K_SMD_BA_WIN_SIZE_MAX;
+
+		ba_win_sz = min(ba_win_sz, full_buf_size);
+	}
+	dl_mgmt_sn_offset = ba_win_sz/2;
+
+	if (!test_bit(ATH12K_SMD_CTX_VALID_PN, ctx->valid_ctx_bmap) ||
+	    !ctx->pn_len)
+		return dl_mgmt_sn_offset;
+
+	data_tid_count = bitmap_weight(ctx->dl.valid_tid_bmap, IEEE80211_MAX_NUM_TIDS);
+	dl_pn_offset = ATH12K_SMD_BA_WIN_SIZE_MAX * data_tid_count;
+
+	dl_pn_offset += dl_mgmt_sn_offset;
+
+	ath12k_smd_pn_add(ctx->dl.pn, ctx->pn_len, dl_pn_offset);
+	ath12k_smd_pn_add(ctx->vendor_ctx.ctx_v1.dl_mgmt_pn, ctx->pn_len, dl_pn_offset);
+
+	ath12k_dbg_level(NULL, ATH12K_DBG_SMD, ATH12K_DBG_L2,
+			 "SMD EXEC DL data PN SAP offset applied: offset=%u",
+			 dl_pn_offset);
+	ath12k_dbg_level(NULL, ATH12K_DBG_SMD, ATH12K_DBG_L2,
+			 "SMD EXEC DL mgmt PN SAP offset applied: offset=%u",
+			 dl_pn_offset);
+
+	return dl_mgmt_sn_offset;
+}
+
 void ath12k_smd_update_ctx_to_stack(struct ath12k_smd_info *smd_info,
 				    struct ath12k_smd_ctx_req *req)
 {
@@ -2092,6 +2161,8 @@ static bool ath12k_smd_ctx_hw_completion(struct ath12k_smd_info *smd_info,
 					 struct ath12k_smd_ctx_req *req,
 					 bool tx, u8 tid)
 {
+	u16 dl_mgmt_sn_offset = 0;
+
 	/* MGMT TID cb() is agreed to be the last TID cb() */
 	if ((tx && tid != ATH12K_SMD_TX_MGMT_TID) ||
 	    (!tx && tid != ATH12K_SMD_RX_MGMT_TID))
@@ -2109,6 +2180,16 @@ static bool ath12k_smd_ctx_hw_completion(struct ath12k_smd_info *smd_info,
 
 	if (!req->tx_done || !req->rx_done)
 		return false;
+
+	/* Add PN offset to DL PN and SN offset to DL mgmt SN */
+	dl_mgmt_sn_offset = ath12k_smd_apply_exec_dl_pn_offset(req);
+	if (test_bit(ATH12K_SMD_CTX_VALID_DL_SN, req->ctx.valid_ctx_bmap)) {
+		req->ctx.vendor_ctx.ctx_v1.dl_mgmt_sn += dl_mgmt_sn_offset;
+		ath12k_dbg_level(NULL, ATH12K_DBG_SMD, ATH12K_DBG_L2,
+				 "DL mgmt SN after offset %u (offset %u)",
+				 req->ctx.vendor_ctx.ctx_v1.dl_mgmt_sn,
+				 dl_mgmt_sn_offset);
+	}
 
 	req->state = SMD_CTX_COMPLETE;
 
