@@ -1303,11 +1303,10 @@ struct hal_tx_mon_pcu_ppdu_setup_init {
 struct hal_tx_mon_pcu_ppdu_setup_init_compact {
 	__le32 rsvd0;
 	__le32 info0;
-	__le32 rsvd1;
 	__le32 info1;
 	__le32 info2;
 	__le32 info3;
-	__le32 rsvd2;
+	__le32 rsvd1;
 	__le32 info4;
 	__le32 info5;
 } __packed;
