@@ -6667,6 +6667,15 @@ enum wmi_m3_test_args_idx {
 	WMI_M3_MAX_TEST_ARGS,
 };
 
+#define WMI_TIMESYNC_UNIT_TEST_MODULE	0x48
+#define WMI_TIMESYNC_UNIT_TEST_TOKEN	0
+#define WMI_TIMESYNC_DISABLE_VAL	1082
+
+enum wmi_timesync_test_args_idx {
+	WMI_TIMESYNC_TEST_DISABLE,
+	WMI_TIMESYNC_MAX_TEST_ARGS,
+};
+
 #define WMI_AWGN_UNIT_TEST_MODULE 0x18
 #define WMI_AWGN_UNIT_TEST_TOKEN  0
 #define WMI_UNIT_TEST_AWGN_INTF_TYPE 1
@@ -12405,6 +12414,7 @@ int ath12k_wmi_send_pdev_pkt_route(struct ath12k *ar,
 int ath12k_wmi_send_pdev_set_regdomain(struct ath12k *ar,
 				       struct ath12k_wmi_pdev_set_regdomain_arg *arg);
 int ath12k_wmi_simulate_radar(struct ath12k *ar, u32 radar_params);
+int ath12k_wmi_vdev_disable_fw_timesync(struct ath12k *ar, struct ath12k_link_vif *arvif);
 
 /**
  * ath12k_wmi_set_afc_grace_timer() - Send the user configured AFC grace timer
