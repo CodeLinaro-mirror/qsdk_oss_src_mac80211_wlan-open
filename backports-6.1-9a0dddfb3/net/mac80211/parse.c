@@ -59,6 +59,32 @@ struct ieee80211_elems_parse {
 	u8 scratch[] __counted_by(scratch_len);
 };
 
+static bool ieee80211_is_multi_ap_mesh_node_ie(const u8 *data, size_t len)
+{
+	const struct element *subelem;
+	const u8 *pos;
+	size_t remaining;
+	bool extension_present = false;
+
+	if (len < 4 ||
+	    data[0] != ((WLAN_OUI_WFA >> 16) & 0xff) ||
+	    data[1] != ((WLAN_OUI_WFA >> 8) & 0xff) ||
+	    data[2] != (WLAN_OUI_WFA & 0xff) ||
+	    data[3] != WLAN_OUI_TYPE_WFA_MULTI_AP)
+		return false;
+
+	pos = data + 4;
+	remaining = len - 4;
+	for_each_element(subelem, pos, remaining) {
+		if (subelem->id == WLAN_MULTI_AP_SUB_ELEM_TYPE &&
+		    subelem->datalen >= 1)
+			extension_present = true;
+	}
+
+	return extension_present &&
+	       for_each_element_completed(subelem, pos, remaining);
+}
+
 static void
 ieee80211_parse_extension_element(u32 *crc,
 				  const struct element *elem,
@@ -501,6 +527,8 @@ _ieee802_11_parse_elems_full(struct ieee80211_elems_parse_params *params,
 			else {
 				if (calc_crc)
 					crc = crc32_be(crc, pos - 2, elen + 2);
+				if (ieee80211_is_multi_ap_mesh_node_ie(pos, elen))
+					elems->multi_ap_mesh_node = true;
 #ifdef CPTCFG_QCN_EXTN
 				ieee802_11_parse_elems_vendor_qcn_extn(pos,
 								       elen, elems);

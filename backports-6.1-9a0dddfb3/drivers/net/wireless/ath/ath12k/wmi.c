@@ -4714,6 +4714,9 @@ static void ath12k_wmi_copy_peer_flags(struct wmi_peer_assoc_complete_cmd *cmd,
 				cpu_to_le32(WMI_PEER_EXT_IS_QUALCOMM_NODE);
 	}
 
+	if (arg->mesh_node)
+		cmd->peer_flags_ext |= cpu_to_le32(WMI_PEER_EXT_IS_MESH_NODE);
+
 	/* Suppress authorization for all AUTH modes that need 4-way handshake
 	 * (during re-association).
 	 * Authorization will be done by host after Key installation.
