@@ -135,9 +135,6 @@ static int ath12k_dp_mon_tx_wq_init(struct ath12k_pdev_dp *dp_pdev)
 {
 	struct ath12k_pdev_mon_dp *dp_mon_pdev;
 	struct ath12k_pdev_tx_mon *dp_pdev_tx_mon;
-	struct ath12k_mon_data *mon_data;
-	size_t radiotap_vendor_size = sizeof(struct ieee80211_radiotap_vendor_ns) +
-		sizeof(struct ath12k_rtap_vendor_ns);
 
 	if (!dp_pdev || !dp_pdev->dp_mon_pdev ||
 	    !dp_pdev->dp_mon_pdev->dp_pdev_tx_mon)
@@ -145,19 +142,6 @@ static int ath12k_dp_mon_tx_wq_init(struct ath12k_pdev_dp *dp_pdev)
 
 	dp_mon_pdev = dp_pdev->dp_mon_pdev;
 	dp_pdev_tx_mon = dp_mon_pdev->dp_pdev_tx_mon;
-	mon_data = &dp_mon_pdev->mon_data;
-	if (!mon_data->rtap_vendor_tlv) {
-		mon_data->rtap_vendor_tlv = kzalloc(radiotap_vendor_size,
-						    GFP_KERNEL);
-		if (!mon_data->rtap_vendor_tlv)
-			return -ENOMEM;
-
-		ath12k_dbg(dp_pdev->dp->ab, ATH12K_DBG_DP_MON_TX,
-			   "TX monitor vendor TLV allocated\n");
-	} else {
-		ath12k_dbg(dp_pdev->dp->ab, ATH12K_DBG_DP_MON_TX,
-			   "TX monitor vendor TLV already allocated, reusing\n");
-	}
 
 	INIT_LIST_HEAD(&dp_pdev_tx_mon->tx_mon_desc_work_list);
 
@@ -170,7 +154,7 @@ static int ath12k_dp_mon_tx_wq_init(struct ath12k_pdev_dp *dp_pdev)
 	if (!dp_pdev_tx_mon->txmon_wq) {
 		ath12k_warn(dp_pdev->dp->ab,
 			    "TX monitor work queue allocation failed\n");
-		goto free_vendor_tlv;
+		return -ENOMEM;
 	}
 
 	INIT_WORK(&dp_pdev_tx_mon->txmon_work,
@@ -178,11 +162,6 @@ static int ath12k_dp_mon_tx_wq_init(struct ath12k_pdev_dp *dp_pdev)
 	dp_pdev_tx_mon->tx_mon_wq_initialized = true;
 
 	return 0;
-
-free_vendor_tlv:
-	kfree(mon_data->rtap_vendor_tlv);
-	mon_data->rtap_vendor_tlv = NULL;
-	return -ENOMEM;
 }
 
 /**
@@ -251,7 +230,6 @@ static void ath12k_dp_mon_tx_wq_deinit(struct ath12k_pdev_dp *dp_pdev)
 {
 	struct ath12k_pdev_mon_dp *dp_mon_pdev;
 	struct ath12k_pdev_tx_mon *dp_pdev_tx_mon;
-	struct ath12k_mon_data *mon_data;
 
 	if (!dp_pdev || !dp_pdev->dp_mon_pdev ||
 	    !dp_pdev->dp_mon_pdev->dp_pdev_tx_mon)
@@ -259,16 +237,12 @@ static void ath12k_dp_mon_tx_wq_deinit(struct ath12k_pdev_dp *dp_pdev)
 
 	dp_mon_pdev = dp_pdev->dp_mon_pdev;
 	dp_pdev_tx_mon = dp_mon_pdev->dp_pdev_tx_mon;
-	mon_data = &dp_mon_pdev->mon_data;
 
 	if (dp_pdev_tx_mon->txmon_wq) {
 		cancel_work_sync(&dp_pdev_tx_mon->txmon_work);
 		destroy_workqueue(dp_pdev_tx_mon->txmon_wq);
 		dp_pdev_tx_mon->txmon_wq = NULL;
 	}
-
-	kfree(mon_data->rtap_vendor_tlv);
-	mon_data->rtap_vendor_tlv = NULL;
 }
 
 /**
@@ -2603,45 +2577,6 @@ ath12k_dp_mon_tx_push_protected_frame_tlv(struct sk_buff *skb, u8 enc_type)
 	prot = (struct ath12k_rtap_vendor_protected_frame *)rtap->content.data;
 	prot->is_protected = true;
 	prot->enc_type = enc_type;
-}
-
-/**
- * ath12k_dp_mon_tx_update_rtap_vendor_tlv() - Populate ATH12K vendor radiotap TLV
- * @dp_pdev: Per-pdev DP context; provides the pre-allocated vendor TLV buffer
- * @mon_info: TX monitor info to update; VENDOR_TLV flag set on return
- * @rx_status: HAL PPDU status supplying device_id, tsft, l_sig_a/b_info
- *
- * Writes OUI, sub-namespace, skip_length, device_id, ppdu_start_timestamp,
- * lsig, and lsig_b into the reused vendor TLV buffer and attaches it to
- * @mon_info for radiotap delivery. All fields are refreshed on every call
- * to prevent stale values from a previous PPDU.
- */
-static void __maybe_unused
-ath12k_dp_mon_tx_update_rtap_vendor_tlv(struct ath12k_pdev_dp *dp_pdev,
-					struct ieee80211_tx_mon_info *mon_info,
-					struct hal_rx_mon_ppdu_info *rx_status)
-{
-	struct ath12k_mon_data *mon_data = &dp_pdev->dp_mon_pdev->mon_data;
-	struct ieee80211_radiotap_vendor_ns *v_tlv = mon_data->rtap_vendor_tlv;
-	struct ath12k_rtap_vendor_ns *vendor_data;
-	u8 ath_oui[] = {0x00, 0x03, 0x7f};
-
-	if (!v_tlv) {
-		ath12k_err(dp_pdev->dp->ab,
-			   "TX Mon: Invalid Vendor TLV allocation in work queue\n");
-		return;
-	}
-
-	mon_info->v_tlv = v_tlv;
-	memcpy(v_tlv->oui, ath_oui, sizeof(v_tlv->oui));
-	v_tlv->sub_namespace = ATH12K_VENDOR_NS_TX_METADATA;
-	v_tlv->skip_length = cpu_to_le16(sizeof(struct ath12k_rtap_vendor_ns));
-	vendor_data = (struct ath12k_rtap_vendor_ns *)&v_tlv->data;
-	vendor_data->device_id = rx_status->device_id;
-	vendor_data->ppdu_start_timestamp = rx_status->tsft;
-	vendor_data->lsig = rx_status->l_sig_a_info;
-	vendor_data->lsig_b = rx_status->l_sig_b_info;
-	tx_mon_hw_set(mon_info, VENDOR_TLV);
 }
 
 /**
