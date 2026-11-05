@@ -2498,7 +2498,8 @@ ath12k_dp_tx_mon_add_rtap_uhr_elr_tlv(struct ieee80211_radiotap_tlv *tlv,
  * @ppdu_info: HAL TX monitor PPDU status carrying EHT/U-SIG/UHR/ELR content
  *
  * Builds a "TLV-at-end" block and prepends it into @mon_skb. The block may
- * include EHT, EHT U-SIG, UHR U-SIG, UHR, and UHR ELR radiotap TLVs.
+ * include EHT, EHT U-SIG, UHR U-SIG, UHR, and UHR ELR radiotap TLVs. The
+ * caller has already reset the mac header to the 802.11 frame.
  */
 static void ath12k_dp_tx_mon_update_rtap_tlv_at_end(struct sk_buff *mon_skb,
 						    struct ieee80211_tx_mon_info *mon,
@@ -2516,7 +2517,6 @@ static void ath12k_dp_tx_mon_update_rtap_tlv_at_end(struct sk_buff *mon_skb,
 						  &eht_len, &usig_len, &uhr_len,
 						  &uhr_usig_len, &uhr_elr_len);
 
-	skb_reset_mac_header(mon_skb);
 	tlv = skb_push(mon_skb, total_len);
 	tx_mon_hw_set(mon, TLV_AT_END);
 
@@ -2537,6 +2537,75 @@ static void ath12k_dp_tx_mon_update_rtap_tlv_at_end(struct sk_buff *mon_skb,
 }
 
 /**
+ * ath12k_dp_mon_tx_push_tx_metadata_tlv() - Push TX metadata vendor TLV
+ * @dp_pdev: ath12k pdev dp context
+ * @skb: TX monitor frame, mac header already set
+ * @rx_status: HAL PPDU status supplying tsft, l_sig_a/b_info
+ *
+ * Vendor namespace radiotap TLV item under ATH12K_VENDOR_NS_TX_METADATA,
+ * carrying struct ath12k_rtap_vendor_ns, pushed into the TLV-at-end block.
+ * The caller flags the TLV-at-end block.
+ */
+static void
+ath12k_dp_mon_tx_push_tx_metadata_tlv(struct ath12k_pdev_dp *dp_pdev,
+				      struct sk_buff *skb,
+				      struct hal_rx_mon_ppdu_info *rx_status)
+{
+	struct ieee80211_radiotap_vendor_tlv *rtap;
+	struct ath12k_rtap_vendor_ns *vendor_data;
+	u16 len = sizeof(*rtap) + sizeof(*vendor_data);
+
+	rtap = skb_push(skb, ALIGN(len, 4));
+	memset(rtap, 0, ALIGN(len, 4));
+	rtap->type = cpu_to_le16(IEEE80211_RADIOTAP_VENDOR_NAMESPACE);
+	rtap->len = cpu_to_le16(sizeof(rtap->content) + sizeof(*vendor_data));
+
+	put_unaligned_be24(ATH12K_RTAP_VENDOR_OUI_BE, rtap->content.oui);
+	rtap->content.oui_subtype = ATH12K_VENDOR_NS_TX_METADATA;
+	rtap->content.vendor_type = cpu_to_le16(0);
+	rtap->content.reserved = cpu_to_le16(0);
+
+	vendor_data = (struct ath12k_rtap_vendor_ns *)rtap->content.data;
+	vendor_data->lsig = rx_status->l_sig_a_info;
+	vendor_data->device_id = ath12k_get_ab_device_id(dp_pdev->dp->ab);
+	vendor_data->lsig_b = rx_status->l_sig_b_info;
+	vendor_data->ppdu_start_timestamp = rx_status->tsft;
+}
+
+/**
+ * ath12k_dp_mon_tx_push_protected_frame_tlv() - Push protected frame vendor TLV
+ * @skb: TX monitor frame, mac header already set
+ * @enc_type: HAL encryption type of the frame
+ *
+ * Vendor namespace radiotap TLV item under
+ * ATH12K_VENDOR_NS_TX_MON_PROTECTED_FRAME, carrying
+ * struct ath12k_rtap_vendor_protected_frame, pushed into the TLV-at-end
+ * block for frames whose MIC was trimmed. The caller flags the TLV-at-end
+ * block.
+ */
+static void
+ath12k_dp_mon_tx_push_protected_frame_tlv(struct sk_buff *skb, u8 enc_type)
+{
+	struct ieee80211_radiotap_vendor_tlv *rtap;
+	struct ath12k_rtap_vendor_protected_frame *prot;
+	u16 len = sizeof(*rtap) + sizeof(*prot);
+
+	rtap = skb_push(skb, ALIGN(len, 4));
+	memset(rtap, 0, ALIGN(len, 4));
+	rtap->type = cpu_to_le16(IEEE80211_RADIOTAP_VENDOR_NAMESPACE);
+	rtap->len = cpu_to_le16(sizeof(rtap->content) + sizeof(*prot));
+
+	put_unaligned_be24(ATH12K_RTAP_VENDOR_OUI_BE, rtap->content.oui);
+	rtap->content.oui_subtype = ATH12K_VENDOR_NS_TX_MON_PROTECTED_FRAME;
+	rtap->content.vendor_type = cpu_to_le16(0);
+	rtap->content.reserved = cpu_to_le16(0);
+
+	prot = (struct ath12k_rtap_vendor_protected_frame *)rtap->content.data;
+	prot->is_protected = true;
+	prot->enc_type = enc_type;
+}
+
+/**
  * ath12k_dp_mon_tx_update_rtap_vendor_tlv() - Populate ATH12K vendor radiotap TLV
  * @dp_pdev: Per-pdev DP context; provides the pre-allocated vendor TLV buffer
  * @mon_info: TX monitor info to update; VENDOR_TLV flag set on return
@@ -2547,7 +2616,7 @@ static void ath12k_dp_tx_mon_update_rtap_tlv_at_end(struct sk_buff *mon_skb,
  * @mon_info for radiotap delivery. All fields are refreshed on every call
  * to prevent stale values from a previous PPDU.
  */
-static void
+static void __maybe_unused
 ath12k_dp_mon_tx_update_rtap_vendor_tlv(struct ath12k_pdev_dp *dp_pdev,
 					struct ieee80211_tx_mon_info *mon_info,
 					struct hal_rx_mon_ppdu_info *rx_status)
@@ -2686,9 +2755,6 @@ ath12k_dp_mon_tx_update_mon_info(struct ath12k_pdev_dp *dp_pdev,
 
 		tx_mon_hw_set(mon_info, HE_MU_INFO);
 	}
-
-	/* Always add vendor ns TLV */
-	ath12k_dp_mon_tx_update_rtap_vendor_tlv(dp_pdev, mon_info, rx_status);
 }
 
 /**
@@ -2999,8 +3065,10 @@ static void ath12k_dp_tx_mon_trim_last_frag(struct ath12k_pdev_dp *dp_pdev,
  * - GCMP-128/256: 16 bytes
  * - TKIP: 8 bytes
  * - Other types: No trimming
+ *
+ * Return: true if the MIC was trimmed, false otherwise
  */
-static void
+static bool
 ath12k_dp_tx_mon_frame_trim_mic(struct ath12k_pdev_dp *dp_pdev,
 				struct sk_buff *skb,
 				struct hal_tx_mon_ppdu_info *ppdu_info,
@@ -3012,7 +3080,7 @@ ath12k_dp_tx_mon_frame_trim_mic(struct ath12k_pdev_dp *dp_pdev,
 	int frag_count;
 
 	if (skb->len < sizeof(struct ieee80211_hdr))
-		return;
+		return false;
 
 	frag_count = ath12k_dp_mon_get_num_frags_in_fraglist(skb);
 	if (frag_count) {
@@ -3020,14 +3088,14 @@ ath12k_dp_tx_mon_frame_trim_mic(struct ath12k_pdev_dp *dp_pdev,
 			ath12k_dbg(NULL, ATH12K_DBG_DP_MON_TX,
 				   "ext mon: mpdu fraglist reports %d frag(s) but skb nr_frags is 0\n",
 				   frag_count);
-			return;
+			return false;
 		}
 		hdr = (struct ieee80211_hdr *)ath12k_dp_mon_skb_get_frag_addr(skb, 0);
 	} else
 		hdr = (struct ieee80211_hdr *)skb->data;
 
 	if (!ieee80211_has_protected(hdr->frame_control))
-		return;
+		return false;
 
 	user_status = &ppdu_info->rx_status.userstats[user_idx];
 
@@ -3042,16 +3110,18 @@ ath12k_dp_tx_mon_frame_trim_mic(struct ath12k_pdev_dp *dp_pdev,
 		trim_len = 16;
 		break;
 	default:
-		return;
+		return false;
 	}
 
 	if (trim_len && skb->len < trim_len)
-		return;
+		return false;
 
 	if (frag_count > 0)
 		ath12k_dp_tx_mon_trim_last_frag(dp_pdev, skb, trim_len);
 	else
 		skb_trim(skb, skb->len - trim_len);
+
+	return true;
 }
 
 
@@ -3366,14 +3436,17 @@ ath12k_dp_mon_tx_deliver_frame(struct ath12k_pdev_dp *dp_pdev,
 		.info = IEEE80211_SKB_CB(skb),
 		.rates = &rate_status,
 	};
+	bool mic_trimmed = false;
 	int ext_mon_ret;
+	u8 enc_type;
 
 	/* WAR for TX Flag Failure at mac80211, we assume that all tx is acked properly */
 	status.info->flags |= IEEE80211_TX_STAT_ACK;
 
 	if (!is_response_frame)
-		ath12k_dp_tx_mon_frame_trim_mic(dp_pdev, skb,
-						ppdu_info, user_idx);
+		mic_trimmed = ath12k_dp_tx_mon_frame_trim_mic(dp_pdev, skb,
+							      ppdu_info,
+							      user_idx);
 
 	ath12k_dp_mon_tx_update_mon_info(dp_pdev, &status.mon_info,
 					 ppdu_info, status_info,
@@ -3393,6 +3466,16 @@ ath12k_dp_mon_tx_deliver_frame(struct ath12k_pdev_dp *dp_pdev,
 		ATH12K_TX_MON_STAT_INC(dp_pdev, custom_call_back_delivered);
 		return;
 	}
+
+	/* Vendor TLVs go in the TLV-at-end block, ahead of the 802.11 frame */
+	skb_reset_mac_header(skb);
+	ath12k_dp_mon_tx_push_tx_metadata_tlv(dp_pdev, skb,
+					      &ppdu_info->rx_status);
+	if (mic_trimmed) {
+		enc_type = ppdu_info->rx_status.userstats[user_idx].enc_type;
+		ath12k_dp_mon_tx_push_protected_frame_tlv(skb, enc_type);
+	}
+	tx_mon_hw_set(&status.mon_info, TLV_AT_END);
 
 	if (ath12k_dp_mon_tx_is_legacy_rate(ppdu_info)) {
 		status.n_rates = ATH12K_RATE_STATUS_N_RATES;
