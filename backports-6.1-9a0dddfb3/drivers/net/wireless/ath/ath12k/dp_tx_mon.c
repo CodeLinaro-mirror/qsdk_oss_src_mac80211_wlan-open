@@ -2565,7 +2565,7 @@ ath12k_dp_mon_tx_update_rtap_vendor_tlv(struct ath12k_pdev_dp *dp_pdev,
 
 	mon_info->v_tlv = v_tlv;
 	memcpy(v_tlv->oui, ath_oui, sizeof(v_tlv->oui));
-	v_tlv->sub_namespace = 0;
+	v_tlv->sub_namespace = ATH12K_VENDOR_NS_TX_METADATA;
 	v_tlv->skip_length = cpu_to_le16(sizeof(struct ath12k_rtap_vendor_ns));
 	vendor_data = (struct ath12k_rtap_vendor_ns *)&v_tlv->data;
 	vendor_data->device_id = rx_status->device_id;
