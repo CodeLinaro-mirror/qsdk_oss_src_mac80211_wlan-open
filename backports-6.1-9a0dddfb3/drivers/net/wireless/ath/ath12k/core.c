@@ -3138,6 +3138,20 @@ void ath12k_core_wsi_remap_mlo_reconfig(struct ath12k_hw_group *ag)
 }
 EXPORT_SYMBOL(ath12k_core_wsi_remap_mlo_reconfig);
 
+static u8 ath12k_core_wsi_active_radios(struct ath12k_hw *ah)
+{
+	struct ath12k *ar;
+	u8 active_radios = 0;
+	int i;
+
+	for_each_ar(ah, ar, i) {
+		if (!ar->pdev_suspend)
+			active_radios++;
+	}
+
+	return active_radios;
+}
+
 int ath12k_wsi_bypass_precheck(struct ath12k_base *ab, unsigned int value,
 			       struct ath12k *ar)
 {
@@ -3184,6 +3198,12 @@ int ath12k_wsi_bypass_precheck(struct ath12k_base *ab, unsigned int value,
 	if (ar->num_created_vdevs > 0) {
 		ath12k_err(ab, "Vaps are active, cannot do bypass\n");
 		return -EBUSY;
+	}
+
+	if (value == ATH12K_WSI_BYPASS_REMOVE_DEVICE &&
+	    ath12k_core_wsi_active_radios(ar->ah) <= ATH12K_WSI_BYPASS_MIN_RADIO) {
+		ath12k_err(ab, "Cannot remove last active radio\n");
+		return -EPERM;
 	}
 
 	return 0;
