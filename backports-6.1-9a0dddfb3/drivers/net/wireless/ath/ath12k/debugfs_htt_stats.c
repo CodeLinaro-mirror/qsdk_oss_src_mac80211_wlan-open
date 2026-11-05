@@ -6967,9 +6967,17 @@ ath12k_htt_print_tx_sounding_stats_tlv(const void *tag_buf, u16 tag_len,
 	const struct ath12k_htt_tx_sounding_stats_tlv *htt_stats_buf = tag_buf;
 	const __le32 *cbf_20, *cbf_40, *cbf_80, *cbf_160, *cbf_320;
 	u32 buf_len = ATH12K_HTT_STATS_BUF_SIZE;
+	const __le32 *sounding_nr_nc_row;
 	u32 len = stats_req->buf_len;
 	u8 *buf = stats_req->buf;
+	u32 forced_dl_mu_grouping;
+	u32 histogram_start_us;
+	u32 sounding_failures;
+	u32 histogram_end_us;
 	u32 tx_sounding_mode;
+	u32 excessive_per_su;
+	u32 excessive_per_mu;
+	u8 i, j;
 
 	if (tag_len < sizeof(*htt_stats_buf))
 		return;
@@ -7132,6 +7140,15 @@ ath12k_htt_print_tx_sounding_stats_tlv(const void *tag_buf, u16 tag_len,
 		len += scnprintf(buf + len, buf_len - len, "cv_total_query = %u\n",
 				 le32_to_cpu(htt_stats_buf->cv_total_query));
 		len += scnprintf(buf + len, buf_len - len,
+				 "cv_query_not_triggered = %u\n",
+				 le32_to_cpu(htt_stats_buf->cv_query_not_triggered));
+		len += scnprintf(buf + len, buf_len - len,
+				 "cv_txtime_based_snd_disable = %u\n",
+				 le32_to_cpu(
+					 htt_stats_buf->cv_query_txtime_based_snd_disable
+				));
+
+		len += scnprintf(buf + len, buf_len - len,
 				 "cv_total_pattern_query = %u\n",
 				 le32_to_cpu(htt_stats_buf->cv_total_pattern_query));
 		len += scnprintf(buf + len, buf_len - len, "cv_total_bw_query = %u\n",
@@ -7181,6 +7198,59 @@ ath12k_htt_print_tx_sounding_stats_tlv(const void *tag_buf, u16 tag_len,
 		len += scnprintf(buf + len, buf_len - len,
 				 "cv_expired_during_query_ibf = %u\n",
 				 le32_to_cpu(htt_stats_buf->cv_expired_during_query_ibf));
+
+		len += scnprintf(buf + len, buf_len - len, "cv_query_status:-\n");
+
+		for (i = 0; i < ATH12K_HTT_TX_CV_QUERY_TOTAL_STATUS; i++) {
+			len += scnprintf(buf + len, buf_len - len, "%u:%u%s", i + 1,
+					 le32_to_cpu(htt_stats_buf->cv_query_status[i]),
+					 ((i + 1) %
+					 ATH12K_HTT_TX_CV_QUERY_PER_LINE_LIMIT == 0 ||
+					 i + 1 == ATH12K_HTT_TX_CV_QUERY_TOTAL_STATUS) ?
+					 "\n" : ", ");
+		}
+
+		len += scnprintf(buf + len, buf_len - len,
+				 "sounding_duration_histogram_su = ");
+		for (i = 0; i < ATH12K_HTT_TX_SOUNDING_DUR_SU_FB_HISTOGRAM - 1; i++) {
+			len += scnprintf(buf + len, buf_len - len, "(%u-%uus): %u, ",
+					 i * ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE,
+					 ((i + 1) *
+					 ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE),
+					 le32_to_cpu(
+						htt_stats_buf->sounding_histogram_su_fb[i]
+					));
+		}
+		len += scnprintf(buf + len, buf_len - len, "(>%uus): %u, ",
+				 i * ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE,
+				 le32_to_cpu(
+					 htt_stats_buf->sounding_histogram_su_fb[i]
+				));
+
+		len += scnprintf(buf + len, buf_len - len, "\n");
+
+		len += scnprintf(buf + len, buf_len - len,
+					"sounding_duration_histogram_mu = ");
+		for (i = 0; i < ATH12K_HTT_TX_SOUNDING_DUR_MU_FB_HISTOGRAM - 1; i++) {
+			histogram_start_us = i *
+				 ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE;
+			histogram_end_us = (i + 1) *
+				 ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE;
+			len += scnprintf(buf + len, buf_len - len, "(%u-%uus): %u, ",
+					 histogram_start_us,
+					 histogram_end_us,
+					 le32_to_cpu(
+						htt_stats_buf->sounding_histogram_mu_fb[i]
+					));
+		}
+		len += scnprintf(buf + len, buf_len - len, "(>%uus): %u, ",
+				 i * ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE,
+				 le32_to_cpu(
+					htt_stats_buf->sounding_histogram_mu_fb[i])
+				);
+
+		len += scnprintf(buf + len, buf_len - len, "\n");
+
 		len += scnprintf(buf + len, buf_len - len,
 				 "adaptive_snd_total_query = %u\n",
 				 le32_to_cpu(htt_stats_buf->adaptive_snd_total_query));
@@ -7194,6 +7264,84 @@ ath12k_htt_print_tx_sounding_stats_tlv(const void *tag_buf, u16 tag_len,
 		len += scnprintf(buf + len, buf_len - len,
 				 "adaptive_snd_back_to_default = %u\n",
 				 le32_to_cpu(htt_stats_buf->adaptive_snd_back_to_def));
+		if (u32_get_bits(htt_stats_buf->wifi_version_word,
+				 ATH12K_HTT_TX_SOUNDING_STATS_WIFI_VERSION)
+				 >= HTT_WIFI_VER_11BN) {
+
+			len += scnprintf(buf + len, buf_len - len,
+					 "\nSOUNDING DIMENSION STATS:-\n");
+			len += scnprintf(buf + len, buf_len - len,
+					 "\nNR DOWNGRADE REASON:-\n");
+			sounding_failures =
+				htt_stats_buf->nr_downgrade_reason_sounding_failures;
+			len += scnprintf(buf + len, buf_len - len,
+					 "sounding_failures = %u\n",
+					 le32_to_cpu(sounding_failures)
+					);
+			excessive_per_su =
+				htt_stats_buf->nr_downgrade_reason_excessive_per_su;
+			len += scnprintf(buf + len, buf_len - len,
+					 "excessive_per_su = %u\n",
+					 le32_to_cpu(excessive_per_su)
+					);
+			excessive_per_mu =
+				htt_stats_buf->nr_downgrade_reason_excessive_per_mu;
+			len += scnprintf(buf + len, buf_len - len,
+					 "excessive_per_mu = %u\n",
+					 le32_to_cpu(excessive_per_mu)
+					);
+			forced_dl_mu_grouping =
+				htt_stats_buf->nr_downgrade_forced_dl_mu_mimo_grouping;
+			len += scnprintf(buf + len, buf_len - len,
+					 "forced_dl_mu_grouping = %u\n",
+					 le32_to_cpu(forced_dl_mu_grouping)
+					);
+			len += scnprintf(buf + len, buf_len - len,
+					 "\nNR x NC SOUNDING DIMENSIONS:-\n");
+
+			for (i = 0; i < ATH12K_HTT_TX_SOUNDING_MAX_NR; i++) {
+				len += scnprintf(buf + len, buf_len - len,
+						 "sounding_nr_nc[%u] = ", i);
+				sounding_nr_nc_row = htt_stats_buf->sounding_nr_nc[i];
+				for (j = 0; j < ATH12K_HTT_TX_SOUNDING_MAX_NC; j++) {
+					len += scnprintf(buf + len, buf_len - len,
+							 "%ux%u: %u%s", i + 1, j + 1,
+							 le32_to_cpu(
+								sounding_nr_nc_row[j]
+							 ),
+							 j ==
+							 ATH12K_HTT_TX_SOUNDING_MAX_NC -
+							 1 ? "\n" : ", ");
+				}
+			}
+
+			len += scnprintf(buf + len, buf_len - len,
+					 "\nITERATIVE PRECODER STATS:-\n");
+
+			len += scnprintf(buf + len, buf_len - len,
+					 "ip_enabled_sequences = %u\n",
+					 le32_to_cpu(
+						htt_stats_buf->ip_enabled_sequences
+					));
+			len += scnprintf(buf + len, buf_len - len,
+					 "ip_force_enabled = %u\n",
+					 le32_to_cpu(htt_stats_buf->ip_force_enabled
+					));
+			len += scnprintf(buf + len, buf_len - len,
+					 "ip_enabled_ppdu_flushed = %u\n",
+					 le32_to_cpu(
+						htt_stats_buf->ip_enabled_ppdu_flushed
+					));
+			len += scnprintf(buf + len, buf_len - len,
+					 "ip_disabled_after_flushes = %u\n",
+					 le32_to_cpu(
+						htt_stats_buf->ip_disabled_after_flushes
+					));
+
+			len += print_array_to_buf(buf, len, "ip_num_iterations ",
+					 htt_stats_buf->ip_num_iterations,
+					 ATH12K_HTT_TX_TXBF_MIMO_IP_ITER_MAX, "\n");
+		}
 	} else if (tx_sounding_mode == ATH12K_HTT_TX_CV_CORR_MODE) {
 		len += scnprintf(buf + len, buf_len - len,
 				 "\nCV CORRELATION TRIGGER STATS:-\n");
@@ -7822,10 +7970,11 @@ ath12k_htt_print_pdev_tx_rate_txbf_stats_tlv(const void *tag_buf, u16 tag_len,
 					     struct debug_htt_stats_req *stats_req)
 {
 	const struct ath12k_htt_pdev_txrate_txbf_stats_tlv *htt_stats_buf = tag_buf;
+	enum ath12k_htt_txbf_extra3_mcs_idx idx;
 	u32 buf_len = ATH12K_HTT_STATS_BUF_SIZE;
 	u32 len = stats_req->buf_len;
 	u8 *buf = stats_req->buf;
-	u8 i;
+	u8 i, j;
 
 	if (tag_len < sizeof(*htt_stats_buf))
 		return;
@@ -7850,8 +7999,53 @@ ath12k_htt_print_pdev_tx_rate_txbf_stats_tlv(const void *tag_buf, u16 tag_len,
 				  ATH12K_HTT_TX_BF_RATE_STATS_NUM_MCS_COUNTERS, "\n");
 	len += print_array_to_buf(buf, len, "tx_ibf_mcs", htt_stats_buf->tx_su_ibf_mcs,
 				  ATH12K_HTT_TX_BF_RATE_STATS_NUM_MCS_COUNTERS, "\n");
-	len += print_array_to_buf(buf, len, "tx_txbf_mcs", htt_stats_buf->tx_su_txbf_mcs,
-				  ATH12K_HTT_TX_BF_RATE_STATS_NUM_MCS_COUNTERS, "\n");
+
+	len += scnprintf(buf + len, buf_len - len, "tx_txbf_mcs =");
+
+	for (j = 0; j < ATH12K_HTT_TX_BF_RATE_STATS_NUM_MCS_COUNTERS; j++) {
+		len += scnprintf(buf + len, buf_len - len, " %u:%u,",
+				 j, le32_to_cpu(htt_stats_buf->tx_su_txbf_mcs[j]));
+		if (u32_get_bits(htt_stats_buf->wifi_version_word,
+				HTT_TX_PDEV_BN_RATE_STATS_WIFI_VERSION)
+				>= HTT_WIFI_VER_11BN) {
+
+			switch (j) {
+			case ATH12K_HTT_TX_RX_MCS_RATE_1:
+			idx = ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_1_1;
+			len += scnprintf(buf + len, buf_len - len, " 1.1:%u,",
+					 le32_to_cpu(
+						htt_stats_buf->tx_su_txbf_mcs_ext_3[idx]
+					));
+			break;
+
+			case ATH12K_HTT_TX_RX_MCS_RATE_3:
+			idx = ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_3_1;
+			len += scnprintf(buf + len, buf_len - len, " 3.1:%u,",
+					 le32_to_cpu(
+						htt_stats_buf->tx_su_txbf_mcs_ext_3[idx]
+					));
+			break;
+
+			case ATH12K_HTT_TX_RX_MCS_RATE_4:
+			idx = ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_4_1;
+			len += scnprintf(buf + len, buf_len - len, " 4.1:%u,",
+					 le32_to_cpu(
+						htt_stats_buf->tx_su_txbf_mcs_ext_3[idx]
+					));
+			break;
+
+			case ATH12K_HTT_TX_RX_MCS_RATE_7:
+			idx = ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_7_1;
+			len += scnprintf(buf + len, buf_len - len, " 7.1:%u,",
+					 le32_to_cpu(
+						htt_stats_buf->tx_su_txbf_mcs_ext_3[idx]
+					));
+			break;
+			}
+		}
+	}
+	len += scnprintf(buf + len, buf_len - len, "\n");
+
 	len += print_array_to_buf_index(buf, len, "tx_ol_nss", 1,
 					htt_stats_buf->tx_su_ol_nss,
 					ATH12K_HTT_TX_PDEV_STATS_NUM_SPATIAL_STREAMS,

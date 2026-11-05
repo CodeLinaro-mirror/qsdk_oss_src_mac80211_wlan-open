@@ -3684,6 +3684,17 @@ struct ath12k_htt_pdev_cca_stats_hist_v1_tlv {
 } __packed;
 
 #define ATH12K_HTT_TX_CV_CORR_MAX_NUM_COLUMNS		8
+
+#define ATH12K_HTT_TX_CV_QUERY_TOTAL_STATUS   70
+#define ATH12K_HTT_TX_CV_QUERY_PER_LINE_LIMIT 10
+#define ATH12K_HTT_TX_SOUNDING_MAX_NR 8
+#define ATH12K_HTT_TX_SOUNDING_MAX_NC 4
+#define ATH12K_HTT_TX_SOUNDING_DUR_SU_FB_HISTOGRAM 5
+#define ATH12K_HTT_TX_SOUNDING_DUR_MU_FB_HISTOGRAM 5
+#define ATH12K_HTT_TX_SOUNDING_HISTOGRAM_BIN_SIZE  250
+
+#define ATH12K_HTT_TX_SOUNDING_STATS_WIFI_VERSION     GENMASK(3, 0)
+
 #define ATH12K_HTT_TX_NUM_AC_MUMIMO_USER_STATS		4
 #define ATH12K_HTT_TX_NUM_AX_MUMIMO_USER_STATS          8
 #define ATH12K_HTT_TX_NUM_BE_MUMIMO_USER_STATS		8
@@ -3692,6 +3703,7 @@ struct ath12k_htt_pdev_cca_stats_hist_v1_tlv {
 #define ATH12K_HTT_TX_NUM_EXTRA_MCS_CNTRS		2
 
 #define ATH12K_HTT_MAX_MUMIMO_USERS 4
+#define ATH12K_HTT_TX_TXBF_MIMO_IP_ITER_MAX 15
 
 #define ATH12K_HTT_TX_NUM_OF_SOUNDING_STATS_WORDS \
 	(ATH12K_HTT_TX_PDEV_STATS_NUM_BW_COUNTERS * \
@@ -3786,6 +3798,23 @@ struct ath12k_htt_tx_sounding_stats_tlv {
 	__le32 lookahead_snd_dl_num_users[ATH12K_HTT_TX_NUM_BE_MUMIMO_USER_STATS];
 	__le32 lookahead_sounding_ul_cnt;
 	__le32 lookahead_snd_ul_num_users[ATH12K_HTT_TX_NUM_UL_MUMIMO_USER_STATS];
+	__le32 cv_query_not_triggered;
+	__le32 cv_query_status[ATH12K_HTT_TX_CV_QUERY_TOTAL_STATUS];
+	__le32 cv_query_txtime_based_snd_disable;
+	__le32 sounding_histogram_su_fb[ATH12K_HTT_TX_SOUNDING_DUR_SU_FB_HISTOGRAM];
+	__le32 sounding_histogram_mu_fb[ATH12K_HTT_TX_SOUNDING_DUR_MU_FB_HISTOGRAM];
+	__le32 sounding_nr_nc[ATH12K_HTT_TX_SOUNDING_MAX_NR]
+	[ATH12K_HTT_TX_SOUNDING_MAX_NC];
+	__le32 nr_downgrade_reason_sounding_failures;
+	__le32 nr_downgrade_reason_excessive_per_su;
+	__le32 nr_downgrade_reason_excessive_per_mu;
+	__le32 nr_downgrade_forced_dl_mu_mimo_grouping;
+	__le32 wifi_version_word;
+	__le32 ip_enabled_sequences;
+	__le32 ip_force_enabled;
+	__le32 ip_num_iterations[ATH12K_HTT_TX_TXBF_MIMO_IP_ITER_MAX];
+	__le32 ip_enabled_ppdu_flushed;
+	__le32 ip_disabled_after_flushes;
 } __packed;
 
 struct ath12k_htt_pdev_obss_pd_stats_tlv {
@@ -3971,6 +4000,14 @@ struct ath12k_htt_rx_fse_stats_tlv {
 #define ATH12K_HTT_TX_PDEV_STATS_NUM_SPATIAL_STREAMS		8
 #define ATH12K_HTT_TXBF_NUM_BW_CNTRS				5
 #define ATH12K_HTT_TXBF_NUM_REDUCED_CHAN_TYPES			2
+#define ATH12K_HTT_TXBF_RATE_STATS_NUM_EXTRA3_MCS_COUNTERS	4
+
+enum ath12k_htt_txbf_extra3_mcs_idx  {
+	ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_1_1 = 0,
+	ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_3_1,
+	ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_4_1,
+	ATH12K_HTT_TXBF_EXTRA3_MCS_IDX_7_1,
+};
 
 struct ath12k_htt_pdev_txrate_txbf_stats_tlv {
 	__le32 tx_su_txbf_mcs[ATH12K_HTT_TX_BF_RATE_STATS_NUM_MCS_COUNTERS];
@@ -3994,6 +4031,8 @@ struct ath12k_htt_pdev_txrate_txbf_stats_tlv {
 	__le32 txbf_flag_not_set_disable_uldlofdma;
 	__le32 txbf_flag_not_set_mcs_threshold_val;
 	__le32 txbf_flag_not_set_final_status;
+	__le32 tx_su_txbf_mcs_ext_3[ATH12K_HTT_TXBF_RATE_STATS_NUM_EXTRA3_MCS_COUNTERS];
+	__le32 wifi_version_word;
 } __packed;
 
 struct ath12k_htt_txbf_ofdma_ax_ndpa_stats_elem_t {
