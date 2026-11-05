@@ -3615,6 +3615,7 @@ static void ath12k_control_beaconing(struct ath12k_link_vif *arvif,
 			ath12k_warn(ar->ab, "failed to down vdev_id %i: %d\n",
 				    arvif->vdev_id, ret);
 
+		arvif->bootup_cac_vdev_up_deferred = false;
 		arvif->is_up = false;
 		ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
 			   "[radio_idx : %u] vdev %d down with link_id=%u\n",
@@ -3675,6 +3676,7 @@ static void ath12k_control_beaconing(struct ath12k_link_vif *arvif,
 				    ar->radio_idx, arvif->vdev_id, ret);
 			return;
 		}
+		arvif->bootup_cac_vdev_up_deferred = false;
 		arvif->is_up = true;
 		ath12k_dbg(ar->ab, ATH12K_DBG_MAC, "[radio_idx : %u] mac vdev %d up\n",
 			   ar->radio_idx, arvif->vdev_id);
@@ -10886,6 +10888,26 @@ skip_tpc_update:
 			ath12k_warn(ar->ab, "failed to update bcn template: %d\n",
 				    ret);
 
+		ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L2,
+				 "vdev id %d link %u csa_active %d started %d bootup_defer %d vif_mld %d\n",
+				 arvif->vdev_id, arvif->link_id,
+				 info->csa_active, arvif->is_started,
+				 arvif->bootup_cac_vdev_up_deferred,
+				 ieee80211_vif_is_mld(vif));
+		/*
+		 * If CSA starts while bootup CAC is deferring vdev_up for a
+		 * legacy or non-MLO AP, firmware does not send a CSA completion
+		 * event. Finish CSA in ath12k so mac80211 can complete the channel
+		 * switch and notify hostapd without waiting for firmware.
+		 */
+		if (vif->type == NL80211_IFTYPE_AP &&
+		    info->csa_active &&
+		    arvif->is_started &&
+		    arvif->bootup_cac_vdev_up_deferred &&
+		    !ieee80211_vif_is_mld(vif)) {
+			ieee80211_csa_finish(vif, arvif->link_id);
+		}
+
 		if (!arvif->pending_tx_vdev_up || info->csa_active)
 			goto skip_pending_tx_vdev_up;
 
@@ -10924,6 +10946,7 @@ skip_tpc_update:
 			ath12k_warn(ar->ab, "failed to bring vdev up %d: %d\n",
 				    arvif->vdev_id, ret);
 		} else {
+			arvif->bootup_cac_vdev_up_deferred = false;
 			arvif->is_up = true;
 			arvif->pending_tx_vdev_up = false;
 #ifdef CPTCFG_QCN_EXTN
@@ -26991,6 +27014,7 @@ ath12k_mac_unassign_vif_chanctx_handle(struct ieee80211_hw *hw,
 		if (ret)
 			ath12k_warn(ab, "failed to stop vdev %i: %d\n",
 				    arvif->vdev_id, ret);
+		arvif->bootup_cac_vdev_up_deferred = false;
 		arvif->pending_tx_vdev_up = false;
 	} else if (ahvif->vdev_type == WMI_VDEV_TYPE_STA &&
 		   arvif->is_started && !arvif->is_up) {

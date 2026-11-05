@@ -3836,6 +3836,7 @@ static void ath12k_core_pre_reconfigure_recovery(struct ath12k_base *ab)
 				spin_unlock_bh(&ar->data_lock);
 			}
 			arvif->is_created = false;
+			arvif->bootup_cac_vdev_up_deferred = false;
 			arvif->is_up = false;
 			arvif->spectral_enabled = false;
 			ath12k_mac_reset_mbssid_info(arvif);
@@ -4239,6 +4240,7 @@ static void ath12k_core_ml_sta_add(struct ath12k *ar)
 		 * recovery for that vif in the
 		 * upcoming executions
 		 */
+		arvif->bootup_cac_vdev_up_deferred = false;
 		arvif->is_up = false;
 		if (vif->cfg.assoc)
 			ath12k_bss_assoc(ar, arvif, info);
@@ -4397,6 +4399,7 @@ static int ath12k_mlo_recovery_link_vif_reconfig(struct ath12k *ar,
 		 * recovery for that vif in the
 		 * upcoming executions
 		 */
+		arvif->bootup_cac_vdev_up_deferred = false;
 		arvif->is_up = false;
 		ath12k_mac_bss_info_changed(ar, arvif, link_conf, changed);
 		if (vif->valid_links) {
