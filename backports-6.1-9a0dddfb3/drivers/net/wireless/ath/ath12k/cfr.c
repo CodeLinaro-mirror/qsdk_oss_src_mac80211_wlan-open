@@ -118,6 +118,7 @@ int ath12k_cfr_peer_capture_validate(struct ath12k *ar,
 
 	if (*cfr_capture_enable > WMI_PEER_CFR_CAPTURE_ENABLE ||
 	    *cfr_capture_bw > link_sta_bw ||
+	    *cfr_capture_bw > IEEE80211_STA_RX_BW_160 ||
 	    *cfr_capture_method > CFR_CAPURE_METHOD_NULL_FRAME_WITH_PHASE ||
 	    *cfr_capture_period > WMI_PEER_CFR_PERIODICITY_MAX)
 		return -EINVAL;
