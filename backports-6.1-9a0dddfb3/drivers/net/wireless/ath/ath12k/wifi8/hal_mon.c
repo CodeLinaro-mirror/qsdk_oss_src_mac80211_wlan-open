@@ -595,8 +595,8 @@ ath12k_wifi8_hal_mon_parse_he_sig_mu(
 	value = value << HE_NUM_SIG_B_SYMBOLS_SHIFT;
 	ppdu_info->he_flags2 |= value;
 
-	ppdu_info->is_stbc = info1 &
-			     HAL_RX_HE_SIG_A_MU_DL_INFO1_STBC;
+	ppdu_info->is_stbc = u32_get_bits(info1,
+					  HAL_RX_HE_SIG_A_MU_DL_INFO1_STBC);
 #ifdef CPTCFG_QCN_EXTN
 	ath12k_wifi8_hal_mon_parse_he_sig_mu_extn(he_sig_a_mu_dl, ppdu_info);
 #endif
