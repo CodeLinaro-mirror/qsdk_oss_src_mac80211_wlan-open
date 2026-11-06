@@ -206,6 +206,7 @@ int ath12k_mac_setup_iftype_11az_ranging(struct ath12k_hw *ah)
 	u8 *ap_ext_capa;
 	unsigned int n_capab;
 	u8 ranging = 0;
+	u8 lmr_policy = 0;
 	u8 ap_len;
 	int i, ap_idx = -1;
 
@@ -223,6 +224,9 @@ int ath12k_mac_setup_iftype_11az_ranging(struct ath12k_hw *ah)
 			     tmp_ar->ab->wmi_ab.svc_map) &&
 		    ath12k_11az_responder_enabled(tmp_ar->ab))
 			ranging |= ATH12K_EXT_CAPA12_TB_RANGING_RESPONDER;
+
+		if (tmp_ar->i2r_lmr_feedback_policy && ranging)
+			lmr_policy |= ATH12K_EXT_CAPA13_I2R_LMR_FEEDBACK_POLICY;
 	}
 
 	if (!ranging)
@@ -247,6 +251,9 @@ int ath12k_mac_setup_iftype_11az_ranging(struct ath12k_hw *ah)
 	ap_tmpl = &tmpl[ap_idx];
 	ap_len = max_t(u8, ap_tmpl->extended_capabilities_len,
 		       ATH12K_EXT_CAPA_11AZ_RANGING_IDX + 1);
+	if (lmr_policy)
+		ap_len = max_t(u8, ap_len,
+			       ATH12K_EXT_CAPA_I2R_LMR_FEEDBACK_IDX + 1);
 	iftype_ext_capa = kmemdup(tmpl, sizeof(*tmpl) * n_capab, GFP_KERNEL);
 	if (!iftype_ext_capa)
 		return -ENOMEM;
@@ -262,6 +269,8 @@ int ath12k_mac_setup_iftype_11az_ranging(struct ath12k_hw *ah)
 		       ap_tmpl->extended_capabilities_len);
 
 	ap_ext_capa[ATH12K_EXT_CAPA_11AZ_RANGING_IDX] |= ranging;
+	if (lmr_policy)
+		ap_ext_capa[ATH12K_EXT_CAPA_I2R_LMR_FEEDBACK_IDX] |= lmr_policy;
 	iftype_ext_capa[ap_idx].extended_capabilities = ap_ext_capa;
 	iftype_ext_capa[ap_idx].extended_capabilities_mask = ap_ext_capa;
 	iftype_ext_capa[ap_idx].extended_capabilities_len = ap_len;
@@ -971,6 +980,32 @@ void ath12k_rtt_reconfig_initiator_role(struct ath12k *ar)
 			ath12k_dbg(ar->ab, ATH12K_DBG_CFG,
 				   "restored RTT initiator role %u on vdev %i link %u after FW recovery\n",
 				   role, arvif->vdev_id, arvif->link_id);
+	}
+}
+
+void ath12k_rtt_reconfig_i2r_lmr_security(struct ath12k *ar)
+{
+	struct ath12k_link_vif *arvif;
+	int ret;
+
+	if (!ar || !ar->i2r_lmr_security_config_valid)
+		return;
+
+	list_for_each_entry(arvif, &ar->arvifs, list) {
+		struct ath12k_vif *ahvif = arvif->ahvif;
+
+		if (!arvif->is_started || !ahvif ||
+		    ahvif->vdev_type != WMI_VDEV_TYPE_AP)
+			continue;
+
+		ret = ath12k_wmi_vdev_set_param_cmd(ar, arvif->vdev_id,
+			WMI_VDEV_PARAM_11AZ_SECURITY_CONFIG,
+			ar->i2r_lmr_security_config);
+		if (ret)
+			ath12k_warn(ar->ab,
+				    "failed to restore 11az security config 0x%x on vdev %i: %d\n",
+				    ar->i2r_lmr_security_config,
+				    arvif->vdev_id, ret);
 	}
 }
 
