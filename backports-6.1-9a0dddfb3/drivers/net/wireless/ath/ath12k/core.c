@@ -4202,6 +4202,9 @@ static void ath12k_core_restart(struct work_struct *work)
 		if (!is_ready)
 			goto exit_restart;
 
+		if (test_bit(ATH12K_FLAG_UNREGISTERING, &ab->dev_flags))
+			goto exit_restart;
+
 		if (ag->recovery_mode != ATH12K_MLO_RECOVERY_MODE0) {
 			queue_work(ab->workqueue_aux, &ab->recovery_work);
 			goto exit_restart;
