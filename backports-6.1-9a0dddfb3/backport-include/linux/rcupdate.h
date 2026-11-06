@@ -32,6 +32,15 @@
 		call_rcu(&(data)->rcuhead, __kfree_rcu_fn);		\
 	} while (0)
 #endif
+#else
+#if defined(CPTCFG_MAC80211_ATHMEMDEBUG) && LINUX_VERSION_IS_GEQ(5, 9, 0)
+#undef kfree_rcu
+#define kfree_rcu(data, rcuhead)	\
+do {					\
+	ath_update_free(data);		\
+	kvfree_rcu_arg_2(data, rcuhead);\
+} while (0)
+#endif
 #endif
 
 #ifndef RCU_INIT_POINTER
