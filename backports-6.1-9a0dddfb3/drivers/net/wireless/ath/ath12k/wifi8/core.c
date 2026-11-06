@@ -19,6 +19,7 @@
 #include "../vendor_services.h"
 #ifdef CPTCFG_QCN_EXTN
 #include "../qcn_extns/ini.h"
+#include "../qcn_extns/ath12k_cmn_extn.h"
 #endif /* CPTCFG_QCN_EXTN */
 
 static int pci_err;
@@ -333,6 +334,10 @@ MODULE_PARM_DESC(smd_skip_bitmap_update,
 
 static int ath12k_wifi8_init(void)
 {
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_boot_kpi_extn("M - ath12k_wifi8 module load start");
+#endif
+
 	ath12k_erp_init();
 
 	ath12k_vendor_services_init();

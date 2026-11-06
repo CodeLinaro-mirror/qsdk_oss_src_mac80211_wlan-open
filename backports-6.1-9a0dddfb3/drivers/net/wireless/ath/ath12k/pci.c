@@ -25,6 +25,9 @@
 #include "qcn_extns/ipa/dp_ipa.h"
 #endif /* CPTCFG_QCN_EXTN */
 #endif
+#ifdef CPTCFG_QCN_EXTN
+#include "qcn_extns/ath12k_cmn_extn.h"
+#endif /* CPTCFG_QCN_EXTN */
 
 #define ATH12K_PCI_BAR_NUM		0
 #ifdef CPTCFG_EXT_IPA_OFFLOAD
@@ -1409,6 +1412,10 @@ static int ath12k_pci_probe(struct pci_dev *pdev,
 	struct ath12k_base *ab;
 	int ret;
 
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_boot_kpi_extn("M - ath12k pci probe start %s", pci_name(pdev));
+#endif
+
 #ifdef PLATFORM_SDX
 	/* init memory-region idx 0 for the dev, so the further dma alloc will get
 	 * allocated from this region
@@ -1607,6 +1614,10 @@ static int ath12k_pci_probe(struct pci_dev *pdev,
 					 &ab_pci->def_link_width);
 	if (ret)
 		ath12k_err(ab, "failed to get PCIe link status %d\n", ret);
+
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_boot_kpi_extn("M - ath12k pci probe complete %s", pci_name(pdev));
+#endif
 
 	return 0;
 
