@@ -19186,6 +19186,8 @@ static int ath12k_vendor_spectral_get_config(struct wiphy *wiphy,
 		    p->frequency2);
 	nla_put_u8(skb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_BANDWIDTH,
 		   p->bandwidth);
+	nla_put_u8(skb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FFT_RECAPTURE,
+		   p->fft_recapture);
 	nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_COMPLETION_TIMEOUT,
 		    p->completion_timeout_us);
 
