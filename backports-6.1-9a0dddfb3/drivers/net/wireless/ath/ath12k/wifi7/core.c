@@ -153,12 +153,14 @@ static int ath12k_wifi7_wsi_bypass_add(struct ath12k_base *ab,
 			bypass_ar->pdev_suspend = false;
 			ag->wsi_remap_in_progress = false;
 			atomic_set(&ab->wsi_remap_in_progress, 0);
+			atomic_set(&ag->accept_cmd, 1);
 			return ret;
 		}
 
 		ag->wsi_remap_in_progress = false;
 		atomic_set(&ab->wsi_remap_in_progress, 0);
 		ab->wsi_remap_state = ATH12K_WSI_BYPASS_DEFAULT;
+		atomic_set(&ag->accept_cmd, 1);
 		ath12k_info(ab, "WSI re-add: pdev is resumed\n");
 	} else {
 		ret = ath12k_core_wsi_mlo_teardown_umac_reset(ab);
