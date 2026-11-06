@@ -1142,7 +1142,6 @@ static int ath12k_cfr_process_rx_tlv_ppdu(struct ath12k *ar,
 	rcu_read_unlock();
 
 	params.status = WMI_CFR_PEER_CAPTURE_STATUS;
-	params.bandwidth = ppdu_info->bw;
 	params.phy_mode = cfr_phymode;
 	params.band_center_freq1 = center_freq1;
 	params.band_center_freq2 = center_freq2;
