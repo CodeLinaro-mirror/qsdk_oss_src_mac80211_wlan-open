@@ -2635,7 +2635,8 @@ ath12k_dp_mon_tx_update_mon_info(struct ath12k_pdev_dp *dp_pdev,
 	if (rx_status->sgi)
 		mon_info->rtap_flags |= IEEE80211_RADIOTAP_F_SHORTGI;
 
-	if (rx_status->cck_flag)
+	if (rx_status->short_preamble &&
+	    rx_status->preamble_type == HAL_RX_PREAMBLE_11B)
 		mon_info->rtap_flags |= IEEE80211_RADIOTAP_F_SHORTPRE;
 
 	if (rx_status->num_mpdu_fcs_err > 0)

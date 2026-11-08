@@ -6233,7 +6233,7 @@ ath12k_wifi8_hal_mon_tx_parse_mactx_phy_desc(const void *tlv_data,
 	u8 is_stbc;
 	u8 he_ppdu_subtype;
 	u8 i;
-	bool is_triggered;
+	bool is_triggered, short_pre;
 
 	info[0] = __le32_to_cpu(phy_desc->info0);
 	info[1] = __le32_to_cpu(phy_desc->info1);
@@ -6259,6 +6259,9 @@ ath12k_wifi8_hal_mon_tx_parse_mactx_phy_desc(const void *tlv_data,
 		    u32_get_bits(info[2],
 				 HAL_TX_MON_PHY_DESC_INFO2_AP_PKT_BW);
 
+	short_pre = u32_get_bits(info[0],
+				 HAL_TX_MON_PHY_DESC_INFO0_DOT11B_PREAMBLE_TYPE);
+
 	gi = u32_get_bits(info[3],
 			  HAL_TX_MON_PHY_DESC_INFO3_CP_SETTING);
 	ltf_size = u32_get_bits(info[3],
@@ -6266,6 +6269,7 @@ ath12k_wifi8_hal_mon_tx_parse_mactx_phy_desc(const void *tlv_data,
 	he_ppdu_subtype = u32_get_bits(info[3],
 				       HAL_TX_MON_PHY_DESC_INFO3_HE_PPDU_SUBTYPE);
 
+	tx_ppdu_info->rx_status.short_preamble = !short_pre;
 	tx_ppdu_info->rx_status.preamble_type = pkt_type;
 	tx_ppdu_info->rx_status.ltf_size = ltf_size;
 	tx_ppdu_info->rx_status.is_stbc = is_stbc;
