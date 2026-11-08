@@ -637,14 +637,13 @@ void ath12k_wifi8_dp_peer_unregister(struct ath12k_hw *ah, struct ath12k_dp *dp,
 	if (dp_peer->sta_id != ATH12K_STA_ID_INVALID)
 		clear_bit(dp_peer->sta_id, dp_hw->free_sta_id_map);
 
-	list_del_init(&dp_peer->tqm_cleanup_node);
-
 	ath12k_dp_peer_hash_table_delete(dp_hw, dp_peer);
 
 	/* Remove ath12k_dp_peer from linked list holding peer_list_lock */
 	spin_lock_bh(&dp_hw->peer_list_lock);
 	list_del(&dp_peer->list);
 	spin_unlock_bh(&dp_hw->peer_list_lock);
+	kref_put(&dp_peer->refcount, ath12k_wifi8_dp_peer_release);
 }
 
 void ath12k_wifi8_dp_peer_reo_cmd_flush(struct ath12k_dp *dp,
@@ -2529,7 +2528,13 @@ void ath12k_dp_peer_cleanup_indication(struct ath12k_dp *dp,
 			 "peer-cleanup-ind: clearing txq_links=0x%lx\n",
 			 tx_info->txq_hw_links_bitmap);
 
-	clear_bit(hw_link_id, &tx_info->txq_hw_links_bitmap);
+	if (!test_and_clear_bit(hw_link_id, &tx_info->txq_hw_links_bitmap)) {
+		spin_unlock_bh(&dp_hw->peer_hash_lock);
+		rcu_read_unlock();
+		ath12k_dbg_level(dp->ab, ATH12K_DBG_PEER, ATH12K_DBG_L1,
+				 "peer-cleanup-ind: txq_hw_links_bitmap is already cleared skip TQM remove\n");
+		return;
+	}
 
 	ret = ath12k_dp_tqm_remove_mgmt_link_queues(dp->ab, dp_peer, hw_link_id);
 	if (ret) {
@@ -2561,31 +2566,6 @@ void ath12k_dp_peer_cleanup_indication(struct ath12k_dp *dp,
 	rcu_read_unlock();
 	ath12k_dbg_level(dp->ab, ATH12K_DBG_PEER, ATH12K_DBG_L1,
 			 "peer-cleanup-ind: EXIT peer_id=%u\n", peer_id);
-}
-
-void ath12k_dp_self_peer_cleanup(struct ath12k_dp *dp,
-				 struct ath12k_hw *ah,
-				 u8 *addr,
-				 u8 hw_link_id,
-				 struct ieee80211_vif *vif)
-{
-	struct ath12k_dp_hw *dp_hw = &ah->dp_hw;
-	struct ath12k_dp_peer *dp_peer;
-	u16 peer_id;
-
-	spin_lock_bh(&dp_hw->peer_hash_lock);
-
-	dp_peer = ath12k_dp_peer_find_by_addr(dp_hw, addr, vif);
-	if (!dp_peer) {
-		spin_unlock_bh(&dp_hw->peer_hash_lock);
-		return;
-	}
-
-	peer_id = dp_peer->peer_id;
-
-	spin_unlock_bh(&dp_hw->peer_hash_lock);
-
-	ath12k_dp_peer_cleanup_indication(dp, peer_id, hw_link_id);
 }
 
 void ath12k_wifi8_dp_link_peer_assoc(struct ath12k_dp_hw *dp_hw,
