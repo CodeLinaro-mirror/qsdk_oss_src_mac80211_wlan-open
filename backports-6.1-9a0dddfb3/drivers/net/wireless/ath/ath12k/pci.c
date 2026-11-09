@@ -1557,7 +1557,11 @@ static int ath12k_pci_probe(struct pci_dev *pdev,
 #endif /* CPTCFG_EXT_IPA_OFFLOAD && CPTCFG_QCN_EXTN */
 	ret = ath12k_hal_srng_init(ab);
 	if (ret)
+#ifdef CPTCFG_EXT_IPA_OFFLOAD
+		goto ipa_plugin_unregister;
+#else
 		goto err_mhi_unregister;
+#endif
 
 	ret = ath12k_ce_alloc_pipes(ab);
 	if (ret) {
