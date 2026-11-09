@@ -2447,7 +2447,7 @@ int ath12k_wifi8_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 					     const struct ath12k_ext_mon_config *req)
 {
 	struct ath12k_pdev_mon_dp *dp_mon_pdev;
-	const struct ath12k_ext_mon_filter_config *fc = NULL;
+	const struct ath12k_ext_mon_filter_config *fc;
 	int ret = 0;
 
 	dp_mon_pdev = dp_pdev->dp_mon_pdev;
@@ -2465,6 +2465,28 @@ int ath12k_wifi8_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 	}
 
 	if (req->cmd_type == ATH12K_EXT_MON_CMD_TYPE_SET_FILTER) {
+		fc = &req->filter;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->all_peer);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->all_neighbor);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->target_peer);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->target_neighbor);
+		if (ret)
+			return ret;
+
 		if (req->filter.all_peer.data_mpdu_tlv.tlv_configured ||
 		    req->filter.target_peer.data_mpdu_tlv.tlv_configured) {
 			if (req->direction == QCA_VENDOR_EXT_MON_DIRECTION_TX) {
@@ -2493,9 +2515,6 @@ int ath12k_wifi8_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 		 * never reads status_filter[], so silently accepting it on RX
 		 * would give the impression it did something. Reject instead.
 		 */
-
-		fc = &req->filter;
-
 		if (req->direction == QCA_VENDOR_EXT_MON_DIRECTION_RX &&
 		    (ath12k_dp_ext_mon_is_status_filter_set(&fc->all_peer) ||
 		     ath12k_dp_ext_mon_is_status_filter_set(&fc->all_neighbor) ||

@@ -2385,8 +2385,9 @@ int ath12k_wifi7_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 					     const struct ath12k_ext_mon_config *req)
 {
 	struct ath12k_pdev_mon_dp *dp_mon_pdev;
+	const struct ath12k_ext_mon_filter_config *fc;
 	const struct ath12k_ext_mon_peer_info *peer = NULL;
-	int i = 0;
+	int ret, i = 0;
 
 	dp_mon_pdev = dp_pdev->dp_mon_pdev;
 	if (!dp_mon_pdev) {
@@ -2442,6 +2443,28 @@ int ath12k_wifi7_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 	}
 
 	if (req->cmd_type == ATH12K_EXT_MON_CMD_TYPE_SET_FILTER) {
+		fc = &req->filter;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->all_peer);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->all_neighbor);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->target_peer);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->target_neighbor);
+		if (ret)
+			return ret;
+
 		if (req->filter.all_peer.data_mpdu_tlv.tlv_configured ||
 		    req->filter.target_peer.data_mpdu_tlv.tlv_configured) {
 			ath12k_warn(dp_pdev->dp,
