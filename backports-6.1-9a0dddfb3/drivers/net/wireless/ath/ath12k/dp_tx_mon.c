@@ -4359,7 +4359,8 @@ ath12k_dp_ext_mon_remove_tx_peers(struct ath12k_pdev_dp *dp_pdev,
 
 	vdev_id = ath12k_dp_ext_mon_find_mon_vdev_id(dp_pdev);
 	if (vdev_id == -1)
-		ath12k_warn(dp_pdev->dp, "no active monitor vdev found\n");
+		ath12k_dbg(dp_pdev->dp->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "no active monitor vdev found\n");
 
 	tx_mon = dp_pdev->dp_mon_pdev->dp_pdev_tx_mon;
 

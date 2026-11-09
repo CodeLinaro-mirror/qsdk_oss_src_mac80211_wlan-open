@@ -4746,7 +4746,7 @@ static int ath12k_mlo_core_recovery_reconfig_link_bss(struct ath12k *ar,
         }
 
 	if (ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR) {
-		ret = ath12k_mac_monitor_start(ar);
+		ret = ath12k_mac_monitor_start(ar, ahvif);
 		if (ret)
 			goto exit;
 		arvif->is_started = true;

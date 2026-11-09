@@ -663,7 +663,7 @@ void ath12k_mac_bss_info_changed(struct ath12k *ar,
                                 struct ath12k_link_vif *arvif,
                                 struct ieee80211_bss_conf *info,
                                 u64 changed);
-int ath12k_mac_monitor_start(struct ath12k *ar);
+int ath12k_mac_monitor_start(struct ath12k *ar, struct ath12k_vif *ahvif);
 void ath12k_mac_op_set_dscp_tid(struct ieee80211_hw *hw,
 				struct ieee80211_vif *vif,
 				struct cfg80211_qos_map *qos_map,
