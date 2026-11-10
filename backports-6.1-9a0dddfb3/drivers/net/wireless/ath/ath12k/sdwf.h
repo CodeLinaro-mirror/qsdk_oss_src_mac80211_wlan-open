@@ -29,6 +29,17 @@
 #define SCS_SVC_ID_MASK		GENMASK(15, 8)
 #define SCS_PROTOCOL_MASK	GENMASK(7, 0)
 
+/* Wifi classifier metadata when stream stats is enabled
+ * ----------------------------------------------------------------------------
+ * |  TAG   |mlo_key_valid|sawf_valid|stream_valid|MLO key |stream_id| MSDUQ  |
+ * |(8 bits)|   (1 bit)   | (1 bit)  |  (1 bit)   |(5 bits)|(10 bits)|(6 bits)|
+ * ----------------------------------------------------------------------------
+ */
+#define STREAM_ID_INVALID	0xFFFF
+#define STREAM_ID_MASK		GENMASK(15, 6)
+#define STREAM_ID_VALID_MASK	BIT(21)
+#define STREAM_ID_MAX		256
+
 struct ath12k_sdwf_svc {
 	u16 dl_qos_id;
 	bool configured;
@@ -212,7 +223,8 @@ ath12k_sdwf_fill_msduq_event_data(struct ath12k_base *ab,
 
 u16 ath12k_sdwf_get_msduq_peer(struct wireless_dev *wdev, u8 *peer_mac,
 			       struct sawf_param *dl_params,
-			       bool scs_mscs);
+			       bool scs_mscs,
+			       u16 *stream_id);
 
 struct ath12k *ath12k_sdwf_get_ar_from_vif(struct wireless_dev *wdev,
 					   struct ieee80211_vif *vif,

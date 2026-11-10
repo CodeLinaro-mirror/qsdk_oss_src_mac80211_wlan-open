@@ -615,7 +615,8 @@ u16 ath12k_sdwf_get_msduq(struct wireless_dev *wdev,
 u16 ath12k_sdwf_get_msduq_peer(struct wireless_dev *wdev,
 			       u8 *peer_mac,
 			      struct sawf_param *dl_params,
-			      bool scs_mscs)
+			      bool scs_mscs,
+			      u16 *stream_id)
 {
 	u32 dscp_pcp;
 	bool pcp = false;

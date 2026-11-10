@@ -508,9 +508,12 @@ ath12k_wifi8_dp_qos_update(struct ath12k_dp *dp, struct ath12k_pdev_dp *dp_pdev,
 
 	if (mark & SDWF_VALID_MASK) {
 		rcu_read_lock();
-		peer_id = u32_get_bits(mark, SDWF_PEER_ID);
-		dp_peer = ath12k_dp_peer_find_by_peerid_index(dp, dp_pdev,
-							      peer_id);
+		/* STREAM_ID shares the SDWF_PEER_ID field in Wi-Fi 8 metadata. */
+		if (!(mark & STREAM_ID_VALID_MASK)) {
+			peer_id = u32_get_bits(mark, SDWF_PEER_ID);
+			dp_peer = ath12k_dp_peer_find_by_peerid_index(dp, dp_pdev,
+								      peer_id);
+		}
 		if (!dp_peer) {
 			rcu_read_unlock();
 			return;
@@ -552,7 +555,7 @@ ath12k_dp_sdwftx_ingress_stats_update(struct ath12k *ar,
 				      unsigned int skb_len)
 {
 	struct ath12k_dp *dp;
-	struct ath12k_dp_peer *dp_peer;
+	struct ath12k_dp_peer *dp_peer = NULL;
 	u8 msduq;
 	u16 peer_id, qos_id;
 	struct ath12k_pdev_dp *dp_pdev = &ar->dp;
@@ -568,8 +571,6 @@ ath12k_dp_sdwftx_ingress_stats_update(struct ath12k *ar,
 	if (ath12k_dp_stats_enabled(&ar->dp) &&
 	    (ath12k_debugfs_is_qos_stats_enabled(ar) &
 	    ATH12K_QOS_STATS_BASIC)) {
-		peer_id = u32_get_bits(*skb_mark, SDWF_PEER_ID);
-
 		if (!ar->dp.dp)
 			return;
 
@@ -578,8 +579,11 @@ ath12k_dp_sdwftx_ingress_stats_update(struct ath12k *ar,
 		rcu_read_lock();
 		spin_lock_bh(&dp->dp_lock);
 
-		dp_peer = ath12k_dp_peer_find_by_peerid_index(dp, dp_pdev,
-							      peer_id);
+		if (!(*skb_mark & STREAM_ID_VALID_MASK)) {
+			peer_id = u32_get_bits(*skb_mark, SDWF_PEER_ID);
+			dp_peer = ath12k_dp_peer_find_by_peerid_index(dp, dp_pdev,
+								      peer_id);
+		}
 		if (!dp_peer || !dp_peer->qos) {
 			spin_unlock_bh(&dp->dp_lock);
 			rcu_read_unlock();
@@ -1306,6 +1310,15 @@ void ath12k_wifi8_dp_tx_hal_tcl_desc_update(struct hal_tcl_data_cmd *hal_tcl_des
 		le32_encode_bits(0, HAL_TCL_DATA_CMD_INFO5_LOOPING_COUNT);
 }
 
+static inline void
+ath12k_wifi8_dp_tx_set_stream_id(struct hal_tcl_data_cmd *desc, u32 mark)
+{
+	desc->info4 |=
+		le32_encode_bits(1, HAL_TCL_DATA_CMD_INFO4_TELEMETRY_STREAM_ID_VALID) |
+		le32_encode_bits(u32_get_bits(mark, STREAM_ID_MASK),
+				 HAL_TCL_DATA_CMD_INFO4_TELEMETRY_STREAM_ID);
+}
+
 /**
  * ath12k_wifi8_dp_tx_hw_enqueue() - Enqueue a frame to the TCL hardware ring
  * @dp_link_vif: DP link virtual interface
@@ -1361,15 +1374,20 @@ static int ath12k_wifi8_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 
 	ath12k_wifi8_dp_tx_hal_tcl_desc_update(hal_tcl_desc, msdu_info, skb);
 
-	if (unlikely(skb->mark & SDWF_VALID_MASK)) {
-		ath12k_wifi8_dp_qos_update(dp, dp_pdev, skb->mark, hal_tcl_desc,
-					   0, dp_peer, dp_link_vif->link_id,
-					   msdu_info);
-		ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
-						      &skb->mark,
-						      qos_nw_delay,
-						      skb_headlen(skb));
-		skb->tstamp = net_timedelta(skb->tstamp);
+	if (unlikely(u32_get_bits(skb->mark, SDWF_TAG_ID) == SDWF_VALID_TAG)) {
+		if (skb->mark & SDWF_VALID_MASK) {
+			ath12k_wifi8_dp_qos_update(dp, dp_pdev, skb->mark, hal_tcl_desc,
+						   0, dp_peer, dp_link_vif->link_id,
+						   msdu_info);
+			ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
+							      &skb->mark,
+							      qos_nw_delay,
+							      skb_headlen(skb));
+			skb->tstamp = net_timedelta(skb->tstamp);
+		}
+
+		if (skb->mark & STREAM_ID_VALID_MASK)
+			ath12k_wifi8_dp_tx_set_stream_id(hal_tcl_desc, skb->mark);
 	}
 
 	if (unlikely(dp_peer)) {
@@ -1466,15 +1484,20 @@ static int ath12k_wifi8_dp_tx_hw_enqueue(struct ath12k_dp_link_vif *dp_link_vif,
 
 	ath12k_wifi8_dp_tx_hal_tcl_desc_update(&tcl_desc, msdu_info, skb);
 
-	if (unlikely(skb->mark & SDWF_VALID_MASK)) {
-		ath12k_wifi8_dp_qos_update(dp, dp_pdev, skb->mark, &tcl_desc,
-					   0, dp_peer, dp_link_vif->link_id,
-					   msdu_info);
-		ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
-						      &skb->mark,
-						      qos_nw_delay,
-						      skb_headlen(skb));
-		skb->tstamp = net_timedelta(skb->tstamp);
+	if (unlikely(u32_get_bits(skb->mark, SDWF_TAG_ID) == SDWF_VALID_TAG)) {
+		if (skb->mark & SDWF_VALID_MASK) {
+			ath12k_wifi8_dp_qos_update(dp, dp_pdev, skb->mark, &tcl_desc,
+						   0, dp_peer, dp_link_vif->link_id,
+						   msdu_info);
+			ath12k_dp_sdwftx_ingress_stats_update(dp_pdev->ar,
+							      &skb->mark,
+							      qos_nw_delay,
+							      skb_headlen(skb));
+			skb->tstamp = net_timedelta(skb->tstamp);
+		}
+
+		if (skb->mark & STREAM_ID_VALID_MASK)
+			ath12k_wifi8_dp_tx_set_stream_id(&tcl_desc, skb->mark);
 	}
 
 	if (unlikely(dp_peer)) {
