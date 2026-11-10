@@ -2314,4 +2314,28 @@ void
 ath12k_dp_mon_rx_add_vendor_tlv(struct sk_buff *skb,
 				struct ieee80211_rx_status *rxs,
 				u16 vendor_data_len);
+
+/**
+ * struct ath12k_dp_mon_desc_counts - per-state descriptor tally from pool walk
+ *
+ * Filled by ath12k_dp_mon_count_desc_states() under mon_desc_lock.
+ */
+struct ath12k_dp_mon_desc_counts {
+	int total;
+	int to_hw;
+	int status_reap;
+	int packet_reap;
+	int h_proc_err;
+	int replenish;
+	int h_replenish_err;
+	int unknown;        /* in_use == 0: on free_list or uninitialized */
+};
+
+static inline bool ath12k_dp_mon_free_list_empty(struct list_head *head)
+{
+	return list_empty(head);
+}
+
+void
+ath12k_dp_mon_rx_desc_starvation_debug(struct ath12k_dp *dp, int num_free);
 #endif
