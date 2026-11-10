@@ -748,6 +748,16 @@ static int ieee80211_add_key(struct wiphy *wiphy, struct net_device *dev,
 	}
 
 	err = ieee80211_key_link(key, link, sta);
+
+#ifdef CPTCFG_QCN_EXTN_MESH_SUPPORT
+	/* Propagate BSS GTK update to mesh peers inline */
+	if (err == 0 && !pairwise && !mac_addr && key_idx < NUM_DEFAULT_KEYS) {
+		link_id = ieee80211_vif_is_mld(&sdata->vif) ? link->link_id : -1;
+		ieee80211_managed_mesh_propagate_gtk_update(
+			sdata, key_idx, params, link_id);
+	}
+#endif
+
 	/* KRACK protection, shouldn't happen but just silently accept key */
 	if (err == -EALREADY)
 		err = 0;
@@ -835,6 +845,15 @@ static int ieee80211_del_key(struct wiphy *wiphy, struct net_device *dev,
 	key = ieee80211_lookup_key(sdata, link_id, key_idx, pairwise, mac_addr);
 	if (!key)
 		return -ENOENT;
+
+#ifdef CPTCFG_QCN_EXTN_MESH_SUPPORT
+	/* Propagate before key_free: BSS GTK still accessible. */
+	if (!pairwise && !mac_addr && key_idx < NUM_DEFAULT_KEYS) {
+		link_id = ieee80211_vif_is_mld(&sdata->vif) ? link_id : -1;
+		ieee80211_managed_mesh_propagate_gtk_delete(
+			sdata, key_idx, link_id);
+	}
+#endif
 
 	ieee80211_key_free(key, sdata->vif.type == NL80211_IFTYPE_STATION);
 
