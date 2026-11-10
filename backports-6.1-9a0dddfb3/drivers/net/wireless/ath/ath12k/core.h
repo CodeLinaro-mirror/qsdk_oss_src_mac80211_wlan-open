@@ -155,6 +155,7 @@ struct ath12k_bcast_probe_rl_entry {
 #define ATH12K_PHY_6GHZ_LOW "phy03"
 #define ATH12K_PHY_6GHZ_HIGH "phy04"
 #define ATH12K_PHY_2GHZ_5GHZ "phy05"
+#define ATH12K_PHY_5GHZ_6GHZ "phy06"
 
 /* Band identifiers for decoding the radio_order param. */
 enum ath12k_band_id {

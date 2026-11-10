@@ -42,6 +42,7 @@
 #define PHY_6GHZ_LOW "phy03"
 #define PHY_6GHZ_HIGH "phy04"
 #define PHY_2GHZ_5GHZ "phy05"
+#define PHY_5GHZ_6GHZ "phy06"
 #define PHY_SCAN_RADIO "phy-scan-00"
 
 void ieee80211_configure_filter(struct ieee80211_local *local)
@@ -948,6 +949,8 @@ struct ieee80211_hw *ieee80211_alloc_hw_nm(size_t priv_data_len,
 			local->wlan_name = "wlan4";
 		else if (!strcmp(requested_name, PHY_2GHZ_5GHZ))
 			local->wlan_name = "wlan5";
+		else if (!strcmp(requested_name, PHY_5GHZ_6GHZ))
+			local->wlan_name = "wlan6";
 		else if (!strcmp(requested_name, PHY_SCAN_RADIO))
 			local->wlan_name = "wlan7";
 		else
