@@ -91,8 +91,71 @@ free_skb:
 	kfree_skb(skb);
 }
 
+static void multi_ap_mesh_node_ie(struct kunit *test)
+{
+	static const u8 multi_ap_ie[] = {
+		WLAN_EID_VENDOR_SPECIFIC, 7,
+		0x50, 0x6f, 0x9a, WLAN_OUI_TYPE_WFA_MULTI_AP,
+		WLAN_MULTI_AP_SUB_ELEM_TYPE, 1, 0x20,
+	};
+	static const u8 wrong_oui_ie[] = {
+		WLAN_EID_VENDOR_SPECIFIC, 7,
+		0x00, 0x50, 0xf2, WLAN_OUI_TYPE_WFA_MULTI_AP,
+		WLAN_MULTI_AP_SUB_ELEM_TYPE, 1, 0x20,
+	};
+	static const u8 wrong_subelem_ie[] = {
+		WLAN_EID_VENDOR_SPECIFIC, 7,
+		0x50, 0x6f, 0x9a, WLAN_OUI_TYPE_WFA_MULTI_AP,
+		WLAN_MULTI_AP_SUB_ELEM_TYPE + 1, 1, 0x01,
+	};
+	static const u8 malformed_subelem_ie[] = {
+		WLAN_EID_VENDOR_SPECIFIC, 7,
+		0x50, 0x6f, 0x9a, WLAN_OUI_TYPE_WFA_MULTI_AP,
+		WLAN_MULTI_AP_SUB_ELEM_TYPE, 2, 0x20,
+	};
+	struct ieee80211_elems_parse_params parse_params = {
+		.mode = IEEE80211_CONN_MODE_EHT,
+		.from_ap = true,
+		.type = IEEE80211_FTYPE_MGMT | IEEE80211_STYPE_ASSOC_RESP,
+	};
+	struct ieee802_11_elems *parsed;
+
+	parse_params.start = multi_ap_ie;
+	parse_params.len = sizeof(multi_ap_ie);
+	parsed = ieee802_11_parse_elems_full(&parse_params);
+	KUNIT_ASSERT_NOT_NULL(test, parsed);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(parsed));
+	KUNIT_EXPECT_TRUE(test, parsed->multi_ap_mesh_node);
+	kfree(parsed);
+
+	parse_params.start = wrong_oui_ie;
+	parse_params.len = sizeof(wrong_oui_ie);
+	parsed = ieee802_11_parse_elems_full(&parse_params);
+	KUNIT_ASSERT_NOT_NULL(test, parsed);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(parsed));
+	KUNIT_EXPECT_FALSE(test, parsed->multi_ap_mesh_node);
+	kfree(parsed);
+
+	parse_params.start = wrong_subelem_ie;
+	parse_params.len = sizeof(wrong_subelem_ie);
+	parsed = ieee802_11_parse_elems_full(&parse_params);
+	KUNIT_ASSERT_NOT_NULL(test, parsed);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(parsed));
+	KUNIT_EXPECT_FALSE(test, parsed->multi_ap_mesh_node);
+	kfree(parsed);
+
+	parse_params.start = malformed_subelem_ie;
+	parse_params.len = sizeof(malformed_subelem_ie);
+	parsed = ieee802_11_parse_elems_full(&parse_params);
+	KUNIT_ASSERT_NOT_NULL(test, parsed);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(parsed));
+	KUNIT_EXPECT_FALSE(test, parsed->multi_ap_mesh_node);
+	kfree(parsed);
+}
+
 static struct kunit_case element_parsing_test_cases[] = {
 	KUNIT_CASE(mle_defrag),
+	KUNIT_CASE(multi_ap_mesh_node_ie),
 	{}
 };
 

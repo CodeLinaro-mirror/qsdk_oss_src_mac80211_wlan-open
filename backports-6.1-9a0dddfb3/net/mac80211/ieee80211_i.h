@@ -2324,6 +2324,7 @@ struct ieee802_11_elems {
 	const u8 *ie_start;
 	size_t total_len;
 	u32 crc;
+	bool multi_ap_mesh_node;
 
 #ifdef CPTCFG_QCN_EXTN
 	struct ieee802_11_elems_extn elems_extn;

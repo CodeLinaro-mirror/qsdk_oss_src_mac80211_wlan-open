@@ -3102,6 +3102,8 @@ struct ieee80211_link_sta {
  * @tdls_initiator: indicates the STA is an initiator of the TDLS link. Only
  *	valid if the STA is a TDLS peer in the first place.
  * @mapc: indicates whether the STA is a MAPC peer
+ * @multi_ap_mesh_node: whether the AP advertised a Multi-AP extension
+ *	subelement in its association response
  * @mfp: indicates whether the STA uses management frame protection or not.
  * @isolated: indicates whether intra-BSS forwarding to/from this station
  *	is disabled (per-station isolation).
@@ -3151,6 +3153,7 @@ struct ieee80211_sta {
 	bool tdls;
 	bool tdls_initiator;
 	bool mapc;
+	bool multi_ap_mesh_node;
 	bool mfp;
 	bool isolated;
 	bool cfp;

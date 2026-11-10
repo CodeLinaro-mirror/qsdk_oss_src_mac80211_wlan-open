@@ -7085,6 +7085,7 @@ static bool ieee80211_assoc_success(struct ieee80211_sub_if_data *sdata,
 	if (WARN_ON(!sta))
 		goto out_err;
 
+	sta->sta.multi_ap_mesh_node = elems->multi_ap_mesh_node;
 	sta->sta.spp_amsdu = assoc_data->spp_amsdu;
 
 	sta->sta.smd_params.smd_enabled = assoc_data->smd_enabled;
