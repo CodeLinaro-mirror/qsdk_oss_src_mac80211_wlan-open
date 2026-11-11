@@ -4776,22 +4776,22 @@ ath12k_wifi7_hal_mon_tx_parse_status_tlv(struct ath12k_hal *hal,
 			u32_get_bits(info[0],
 				     HAL_TX_MON_RX_1K_FBM_ACK_INFO0_BA_BMP_SIZE) + 4;
 
-		/* 1K bitmap ack mac address 1 */
+		/* frame 1K bitmap ack mac address 2 */
 		addr_32 = u32_get_bits(info[1],
 				       HAL_TX_MON_RX_1K_FBM_ACK_INFO1_ADDR1_31_0);
 		addr_16 = u32_get_bits(info[2],
 				       HAL_TX_MON_RX_1K_FBM_ACK_INFO2_ADDR1_47_32);
 		ath12k_hal_mon_get_mac_addr(addr_32, addr_16,
-					    status_info->addr1,
+					    status_info->addr2,
 					    true);
 
-		/* 1K bitmap ack mac address 2 */
+		/* frame 1K bitmap ack mac address 1 */
 		addr_16 = u32_get_bits(info[2],
 				       HAL_TX_MON_RX_1K_FBM_ACK_INFO2_ADDR2_15_0);
 		addr_32 = u32_get_bits(info[3],
 				       HAL_TX_MON_RX_1K_FBM_ACK_INFO3_ADDR2_47_16);
 		ath12k_hal_mon_get_mac_addr(addr_32, addr_16,
-					    status_info->addr2,
+					    status_info->addr1,
 					    false);
 
 		tx_ppdu_info->rx_status.userstats[ba_user_idx].start_seq =
