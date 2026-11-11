@@ -6746,10 +6746,10 @@ static void ath12k_core_reset(struct work_struct *work)
 	}
 
 	for (i = 0; i < ag->num_devices; i++) {
-		ab = ag->ab[i];
+		partner_ab = ag->ab[i];
 
-		if (ab->is_bypassed ||
-		    !test_bit(ATH12K_FLAG_Q6_POWER_DOWN, &ab->dev_flags))
+		if (partner_ab->is_bypassed ||
+		    !test_bit(ATH12K_FLAG_Q6_POWER_DOWN, &partner_ab->dev_flags))
 			continue;
 		/* Skip recovery incase during reboot */
 		if (system_state == SYSTEM_RESTART) {
@@ -6757,12 +6757,12 @@ static void ath12k_core_reset(struct work_struct *work)
 			return;
 		}
 
-		ath12k_qmi_free_resource(ab);
-		ath12k_hif_power_up(ab);
+		ath12k_qmi_free_resource(partner_ab);
+		ath12k_hif_power_up(partner_ab);
 
 		if (ath12k_check_erp_power_down(ag))
-			ab->powerup_triggered = true;
-		ath12k_dbg(ab, ATH12K_DBG_BOOT, "reset started\n");
+			partner_ab->powerup_triggered = true;
+		ath12k_dbg(partner_ab, ATH12K_DBG_BOOT, "reset started\n");
 	}
 
 	/*As a foolproof clear ag->block_peer_create unconditionally for Mode-0*/
