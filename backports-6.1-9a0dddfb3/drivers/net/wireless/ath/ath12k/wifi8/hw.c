@@ -775,7 +775,11 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cumac_chip_priority = 2,
 		.tqm_status_war = true,
 		.support_umcmn_interrupts = UMCMN_INTERRUPT_POLL,
+#ifdef PLATFORM_SDX
+		.alloc_cacheable_memory = false,
+#else
 		.alloc_cacheable_memory = true,
+#endif
 		.spectral = {
 			.fft_sz = 7,
 			.fft_bin_sz = 1,
@@ -1059,7 +1063,7 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cumac_support = true,
 		.cumac_chip_priority = 2,
 		.tqm_status_war = false,
-		.support_umcmn_interrupts = UMCMN_INTERRUPT_ENABLE,
+		.support_umcmn_interrupts = UMCMN_INTERRUPT_POLL,
 #ifdef PLATFORM_SDX
 		.alloc_cacheable_memory = false,
 #else
@@ -1107,6 +1111,8 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
 		.peer_del_all_support = true,
 		.tqm2sw_fw_war = false,
+		.hw_csum_enable = true,
+		.tcl_batch_map = ATH12K_TCL_BATCHING_DISABLED,
 	},
 };
 
