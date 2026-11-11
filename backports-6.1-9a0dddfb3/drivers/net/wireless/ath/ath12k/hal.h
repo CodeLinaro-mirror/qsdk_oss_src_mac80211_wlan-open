@@ -1161,8 +1161,8 @@ struct hal_srng {
 
 /* Interrupt mitigation - timer threshold in us */
 #define HAL_SRNG_INT_TIMER_THRESHOLD_TX_EXCEPTION 128
-#define HAL_SRNG_INT_TIMER_THRESHOLD_TX_TELEMETRY  512000   /* 512 ms */
-#define HAL_SRNG_INT_TIMER_THRESHOLD_RX_TELEMETRY  512000   /* 512 ms */
+#define HAL_SRNG_INT_TIMER_THRESHOLD_TX_TELEMETRY  128000   /* 128 ms */
+#define HAL_SRNG_INT_TIMER_THRESHOLD_RX_TELEMETRY  128000   /* 128 ms */
 
 enum hal_srng_mac_type {
 	ATH12K_HAL_SRNG_UMAC,

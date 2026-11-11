@@ -980,24 +980,27 @@ static void ath12k_wifi8_dp_telemetry_set_peer_config(struct ath12k_base *ab, u1
 void ath12k_wifi8_dp_telemetry_peer_count_update(struct ath12k_base *ab,
 						 unsigned int num_peers)
 {
-	u16 window, ucast_peer;
+	unsigned int next_ucast_peer;
 	u8 gcast_dl_peer, gcast_ul_peer;
 
-	if (num_peers == DP_TELEMETRY_EXT_PEER_START) {
-		window = DP_TELEMETRY_EXT_PEER_2PEER_WINDOW;
-		ucast_peer = DP_TELEMETRY_EXT_MAX_UCAST_PEERS;
-		gcast_dl_peer = DP_TELEMETRY_MAX_GCAST_DL_PEERS;
-		gcast_ul_peer = DP_TELEMETRY_MAX_GCAST_UL_PEERS;
-	} else if (num_peers == DP_TELEMETRY_DEFAULT_PEER_START) {
-		window = DP_TELEMETRY_PEER_2PEER_WINDOW;
-		ucast_peer = DP_TELEMETRY_MAX_UCAST_PEERS;
-		gcast_dl_peer = DP_TELEMETRY_MAX_GCAST_DL_PEERS;
-		gcast_ul_peer = DP_TELEMETRY_MAX_GCAST_UL_PEERS;
-	} else {
+	if (!num_peers)
 		return;
-	}
 
-	ath12k_wifi8_dp_telemetry_set_peer_config(ab, window, ucast_peer,
+	/* Reconfigure only at 128n - 1 boundaries (127, 255, ...). */
+	if ((num_peers % DP_TELEMETRY_UCAST_PEER_BATCH) !=
+	    (DP_TELEMETRY_UCAST_PEER_BATCH - 1))
+		return;
+
+	/* After crossing 128n - 1, program max peers to the next 128 bucket. */
+	next_ucast_peer = num_peers + 1 + DP_TELEMETRY_UCAST_PEER_BATCH;
+	next_ucast_peer = min_t(unsigned int, next_ucast_peer,
+				DP_TELEMETRY_EXT_MAX_UCAST_PEERS);
+
+	gcast_dl_peer = DP_TELEMETRY_MAX_GCAST_DL_PEERS;
+	gcast_ul_peer = DP_TELEMETRY_MAX_GCAST_UL_PEERS;
+	ath12k_wifi8_dp_telemetry_set_peer_config(ab,
+						  DP_TELEMETRY_PEER_2PEER_WINDOW,
+						  (u16)next_ucast_peer,
 						  gcast_dl_peer, gcast_ul_peer);
 }
 
