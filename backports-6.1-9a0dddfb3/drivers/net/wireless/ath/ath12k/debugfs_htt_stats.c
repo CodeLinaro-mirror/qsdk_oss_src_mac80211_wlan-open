@@ -10219,12 +10219,6 @@ ath12k_htt_print_tx_pdev_rate_stats_tlv(const void *tag_buf, u16 tag_len,
 	len--;
 	len += scnprintf(buf + len, buf_len - len, "\n");
 
-	len += print_array_to_buf(buf, len, "tx_bw", htt_stats_buf->tx_bw,
-				  ATH12K_HTT_TX_PDEV_STATS_NUM_BW_COUNTERS, NULL);
-	len += scnprintf(buf + len, buf_len - len, ", %u:%u\n",
-			 ATH12K_HTT_TX_PDEV_STATS_NUM_BW_COUNTERS,
-			 le32_to_cpu(htt_stats_buf->tx_bw_320mhz));
-
 	len += scnprintf(buf + len, buf_len - len, "tx_stbc =");
 
 	for (j = 0; j < ATH12K_HTT_TX_PDEV_STATS_NUM_MCS_COUNTERS; j++) {
