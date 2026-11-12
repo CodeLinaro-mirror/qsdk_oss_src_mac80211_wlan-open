@@ -18699,15 +18699,17 @@ ath12k_vendor_spectral_validate_agile_width(struct wiphy *wiphy,
 			QCA_WLAN_VENDOR_SPECTRAL_SCAN_ERR_PARAM_UNSUPPORTED);
 	}
 
-	/* Agile scan BW must not exceed the AP operating channel BW */
+	/* Agile scan BW must not exceed the radio's operating channel BW. */
 	arvif = ath12k_spectral_get_vdev(ar);
 	if (arvif && arvif->chanctx.def.chan) {
 		oper_width = arvif->chanctx.def.width;
 		if (ath12k_spectral_nl80211_bw_to_idx(width) >
 		    ath12k_spectral_nl80211_bw_to_idx(oper_width)) {
 			ath12k_warn(ar->ab,
-				    "spectral scan: agile BW %u exceeds operating BW %u\n",
-				    width, oper_width);
+				    "spectral scan: agile BW %d MHz exceeds operating BW %d MHz on radio_idx %u\n",
+				    nl80211_chan_width_to_mhz(width),
+				    nl80211_chan_width_to_mhz(oper_width),
+				    ar->radio_idx);
 			return ath12k_spectral_scan_start_reply_error(wiphy,
 				QCA_WLAN_VENDOR_SPECTRAL_SCAN_ERR_PARAM_INVALID_VALUE);
 		}
