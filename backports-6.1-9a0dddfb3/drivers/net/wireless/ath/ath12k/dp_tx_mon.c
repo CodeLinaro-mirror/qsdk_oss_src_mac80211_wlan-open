@@ -5025,13 +5025,13 @@ int ath12k_dp_mon_tx_monitor_start_stop(struct ath12k *ar, bool state)
 	spin_unlock(&dp_pdev_tx_mon->tx_ext_mon.tx_ext_mon_lock);
 
 	if (state && dp_pdev_tx_mon->tx_monitor_started && !ext_mon_enabled) {
-		ath12k_dbg(ar->ab, ATH12K_DBG_DP_MON,
+		ath12k_dbg(ar->ab, ATH12K_DBG_DP_MON | ATH12K_DBG_MAC,
 			   "Tx mon already active on requested interface\n");
 		return 0;
 	}
 
 	if (!state && !dp_pdev_tx_mon->tx_monitor_started) {
-		ath12k_dbg(ar->ab, ATH12K_DBG_DP_MON,
+		ath12k_dbg(ar->ab, ATH12K_DBG_DP_MON | ATH12K_DBG_MAC,
 			   "Not running Tx mon on requested interface\n");
 		ar->is_tx_monitor_enabled_on_ssr = false;
 		return 0;
@@ -5094,7 +5094,8 @@ int ath12k_dp_mon_tx_set_monitor_flags(struct ath12k *ar, u32 new_flags, u32 *cu
 	}
 	*cur_flags &= ~MONITOR_FLAG_SKIP_TX; // Clear Flag
 	*cur_flags |= new_flags & MONITOR_FLAG_SKIP_TX;
-	ath12k_dbg(ar->ab, ATH12K_DBG_DP_MON_TX, "Tx Monitor req. state:%d ret (%d)\n",
+	ath12k_dbg(ar->ab, ATH12K_DBG_DP_MON_TX | ATH12K_DBG_MAC,
+		   "Tx Monitor req. state:%d ret (%d)\n",
 		   dp_pdev_tx_mon->tx_monitor_started, ret);
 	return ret;
 }
