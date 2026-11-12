@@ -926,16 +926,13 @@ ath12k_wifi8_dp_mon_calculate_hdrlen(struct sk_buff *mpdu, u32 *msdu_llc_len,
 	if (unlikely(!hdr_desc))
 		return hdr_len;
 
-	hdr_len = sizeof(struct ieee80211_hdr_3addr);
 	hdr = (struct ieee80211_hdr *)hdr_desc;
 	fc = hdr->frame_control;
-	if (ieee80211_has_a4(fc))
-		hdr_len += 6;
+	hdr_len = ieee80211_hdrlen(fc);
 
 	if (ieee80211_is_data_qos(fc)) {
 		u8 *qos_hdr = ieee80211_get_qos_ctl(hdr);
 
-		hdr_len += 2;
 		if (*qos_hdr & IEEE80211_QOS_CTL_A_MSDU_PRESENT)
 			*is_amsdu = true;
 	}
@@ -952,9 +949,6 @@ ath12k_wifi8_dp_mon_calculate_hdrlen(struct sk_buff *mpdu, u32 *msdu_llc_len,
 		if (iv[3] & ATH12K_DP_MON_KEYIV)
 			hdr_len += IEEE80211_WEP_ICV_LEN;
 	}
-
-	if (ieee80211_has_order(fc))
-		hdr_len += IEEE80211_HT_CTL_LEN;
 
 	*msdu_llc_len = ATH12K_DP_MON_LLC_SIZE + ATH12K_DP_MON_SNAP_SIZE;
 	if (*is_amsdu)
