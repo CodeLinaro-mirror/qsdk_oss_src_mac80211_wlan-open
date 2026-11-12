@@ -25608,6 +25608,7 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 				struct ieee80211_bss_conf *_itr_conf =
 					ath12k_mac_get_link_bss_conf(itr_arvif);
 				bool itr_csa_active = _itr_conf && _itr_conf->csa_active;
+				bool sta_disconnected = false;
 
 				if (!itr_freq || itr_freq == arg.freq)
 					continue;
@@ -25635,6 +25636,28 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 					   itr_freq);
 
 				ath12k_mac_dump_started_vdevs(ab, ar);
+
+				if (ahvif->vdev_type == WMI_VDEV_TYPE_STA &&
+				    ahvif->vif->cfg.assoc) {
+					ath12k_err(ab,
+						   "radio %u: disconnect STA vdev %u\n",
+						   ar->radio_idx, arvif->vdev_id);
+					ieee80211_disconnect(ahvif->vif, false);
+					sta_disconnected = true;
+				} else if (itr_arvif->ahvif->vdev_type ==
+					   WMI_VDEV_TYPE_STA &&
+					   itr_arvif->ahvif->vif->cfg.assoc) {
+					ath12k_err(ab,
+						   "radio %u: disconnect STA vdev %u\n",
+						   ar->radio_idx, itr_arvif->vdev_id);
+					ieee80211_disconnect(itr_arvif->ahvif->vif,
+							     false);
+					sta_disconnected = true;
+				}
+
+				if (sta_disconnected)
+					return -EAGAIN;
+
 				WARN_ON_ONCE(1);
 				break;
 			}
