@@ -6446,6 +6446,9 @@ void ath12k_mac_peer_assoc_prepare_smd(struct ath12k *ar,
 
 	arg->peer_new_assoc = !reassoc;
 	arg->mesh_node = link_sta->sta->multi_ap_mesh_node;
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_apply_peer_cap_info_extn(arvif->ahvif, arsta, link_sta);
+#endif /* CPTCFG_QCN_EXTN */
 	ath12k_peer_assoc_h_basic(ar, arvif, arsta, arg);
 	ath12k_peer_assoc_h_crypto(ar, arvif, arsta, arg);
 	ath12k_peer_assoc_h_rates(ar, arvif, arsta, arg, link_sta);
@@ -6506,6 +6509,9 @@ void ath12k_peer_assoc_prepare(struct ath12k *ar,
 
 	arg->peer_new_assoc = !reassoc;
 	arg->mesh_node = link_sta->sta->multi_ap_mesh_node;
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_apply_peer_cap_info_extn(arvif->ahvif, arsta, link_sta);
+#endif /* CPTCFG_QCN_EXTN */
 	ath12k_peer_assoc_h_basic(ar, arvif, arsta, arg);
 	ath12k_peer_assoc_h_crypto(ar, arvif, arsta, arg);
 	ath12k_peer_assoc_h_rates(ar, arvif, arsta, arg, link_sta);
@@ -11080,6 +11086,11 @@ skip_pending_tx_vdev_up:
 		ether_addr_copy(arvif->bssid, info->bssid);
 
 	if (changed & BSS_CHANGED_BEACON_ENABLED) {
+#ifdef CPTCFG_QCN_EXTN
+		if (!info->enable_beacon && vif->type == NL80211_IFTYPE_AP)
+			ath12k_clear_peer_cap_info_extn(ahvif);
+#endif /* CPTCFG_QCN_EXTN */
+
 		if (info->enable_beacon) {
 			ret = ath12k_mac_set_he_txbf_conf(arvif, NULL, false);
 			if (ret)

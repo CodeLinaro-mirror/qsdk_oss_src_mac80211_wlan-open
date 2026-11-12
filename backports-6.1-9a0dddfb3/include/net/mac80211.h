@@ -3032,6 +3032,7 @@ struct ieee80211_sta_aggregates {
  *	the station moves to associated state.
 	 * @txpwr: the station tx power configuration
 	 * @qcn_node: whether the peer advertised a valid QCN vendor IE
+ * @vht_mcs10_11_supp: whether the peer advertises VHT MCS 10/11 in QCN IE
  * @he_mcs_12_13_peer_cap: HE MCS 12/13 capability advertised by this peer,
  *	parsed from its QCN vendor IE. Only valid when
  *	@he_mcs_12_13_peer_cap_valid is set. Only present with
@@ -3067,6 +3068,7 @@ struct ieee80211_link_sta {
 	struct ieee80211_sta_txpwr txpwr;
 #ifdef CPTCFG_QCN_EXTN
 	bool qcn_node;
+	bool vht_mcs10_11_supp;
 	u16 he_mcs_12_13_peer_cap;
 	bool he_mcs_12_13_peer_cap_valid;
 #endif /* CPTCFG_QCN_EXTN */
