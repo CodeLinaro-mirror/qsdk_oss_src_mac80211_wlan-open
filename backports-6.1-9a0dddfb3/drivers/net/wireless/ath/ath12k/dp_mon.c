@@ -92,34 +92,34 @@ ath12k_dp_mon_diagnose_free_list_empty(struct ath12k_dp *dp,
 	int reap_total = counts->status_reap + counts->packet_reap;
 	int pdev_idx;
 
-	ath12k_err(ab, "[mon_diag] ring_free=%d bufs_max=%d free_list_empty=%d\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] ring_free=%d bufs_max=%d free_list_empty=%d\n",
 		   hw_ring_free, bufs_max, free_list_empty);
 	/* ---- per-state tally ---- */
-	ath12k_err(ab, MON_DIAG_DIV);
-	ath12k_err(ab, "[mon_diag] STATE TALLY\n");
-	ath12k_err(ab, "[mon_diag]   TO_HW          : %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, MON_DIAG_DIV);
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] STATE TALLY\n");
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   TO_HW          : %5d  (%3d%%)\n",
 		   counts->to_hw,
 		   mon_diag_pct(counts->to_hw, counts->total));
-	ath12k_err(ab, "[mon_diag]   STATUS_REAP    : %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   STATUS_REAP    : %5d  (%3d%%)\n",
 		   counts->status_reap,
 		   mon_diag_pct(counts->status_reap, counts->total));
-	ath12k_err(ab, "[mon_diag]   PACKET_REAP    : %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   PACKET_REAP    : %5d  (%3d%%)\n",
 		   counts->packet_reap,
 		   mon_diag_pct(counts->packet_reap, counts->total));
-	ath12k_err(ab, "[mon_diag]   H_PROC_ERR     : %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   H_PROC_ERR     : %5d  (%3d%%)\n",
 		   counts->h_proc_err,
 		   mon_diag_pct(counts->h_proc_err, counts->total));
-	ath12k_err(ab, "[mon_diag]   REPLENISH      : %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   REPLENISH      : %5d  (%3d%%)\n",
 		   counts->replenish,
 		   mon_diag_pct(counts->replenish, counts->total));
-	ath12k_err(ab, "[mon_diag]   H_REPLENISH_ERR: %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   H_REPLENISH_ERR: %5d  (%3d%%)\n",
 		   counts->h_replenish_err,
 		   mon_diag_pct(counts->h_replenish_err, counts->total));
-	ath12k_err(ab, "[mon_diag]   FREE(in_use=0) : %5d  (%3d%%)\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   FREE(in_use=0) : %5d  (%3d%%)\n",
 		   counts->unknown,
 		   mon_diag_pct(counts->unknown, counts->total));
-	ath12k_err(ab, "[mon_diag]   ----------------------------------------\n");
-	ath12k_err(ab, "[mon_diag]   total=%d  LEAK=%d%s\n",
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   ----------------------------------------\n");
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   total=%d  LEAK=%d%s\n",
 		   counts->total,
 		   (counts->unknown > 0 && free_list_empty)
 			   ? counts->unknown : 0,
@@ -128,8 +128,8 @@ ath12k_dp_mon_diagnose_free_list_empty(struct ath12k_dp *dp,
 			   : "");
 
 	/* ---- per-radio descriptor stats ---- */
-	ath12k_err(ab, MON_DIAG_DIV);
-	ath12k_err(ab, "[mon_diag] PER-RADIO DESCRIPTOR STATS\n");
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, MON_DIAG_DIV);
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] PER-RADIO DESCRIPTOR STATS\n");
 	for (pdev_idx = 0; pdev_idx < ab->num_radios; pdev_idx++) {
 		struct ath12k *ar = ab->pdevs[pdev_idx].ar;
 		const struct ath12k_pdev_mon_dp_stats *mon_stats;
@@ -139,93 +139,93 @@ ath12k_dp_mon_diagnose_free_list_empty(struct ath12k_dp *dp,
 
 		mon_stats = &ar->dp.dp_mon_pdev->mon_stats;
 
-		ath12k_err(ab, "[mon_diag]   radio%d:\n", pdev_idx);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag]   radio%d:\n", pdev_idx);
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]    status frags reap=%-6u process=%-6u free=%-6u\n",
 			   mon_stats->status_buf_reaped,
 			   mon_stats->status_buf_processed,
 			   mon_stats->status_buf_free);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]   pkt frags proc=%-6u free=%-6u to_mac80211=%-6u truncated=%-6u\n",
 			   mon_stats->pkt_tlv_processed,
 			   mon_stats->pkt_tlv_free,
 			   mon_stats->pkt_tlv_to_mac80211,
 			   mon_stats->pkt_tlv_truncated);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]   ring desc empty=%-6u flush=%-6u truncated=%-6u droptlv=%-6u\n",
 			   mon_stats->ring_desc_empty,
 			   mon_stats->ring_desc_flush,
 			   mon_stats->ring_desc_trunc,
 			   mon_stats->drop_tlv);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]   skb alloc=%-6u free=%-6u to_mac80211=%-6u\n",
 			   mon_stats->num_skb_alloc,
 			   mon_stats->num_skb_free,
 			   mon_stats->num_skb_to_mac80211);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]   raw skb=%-6u frag=%-6u eth skb=%-6u frag=%-6u\n",
 			   mon_stats->num_skb_raw,
 			   mon_stats->num_frag_raw,
 			   mon_stats->num_skb_eth,
 			   mon_stats->num_frag_eth);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]   ppdu reaped=%-6u processed=%-6u\n",
 			   mon_stats->num_ppdu_reaped,
 			   mon_stats->num_ppdu_processed);
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag]   ppdu desc free_list_empty=%-6u restitch_insuff_frags=%-6u\n",
 			   mon_stats->ppdu_desc_free_list_empty_cnt,
 			   mon_stats->restitch_insuff_frags_cnt);
 	}
 
 	/* ---- root-cause diagnosis ---- */
-	ath12k_err(ab, MON_DIAG_DIV);
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, MON_DIAG_DIV);
 
 	if (counts->unknown > 0 && free_list_empty) {
-		ath12k_err(ab, "[mon_diag] DESCRIPTOR LEAK\n");
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] DESCRIPTOR LEAK\n");
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag] %d descriptor(s) have in_use=0 but are absent from free_list\n",
 			   counts->unknown);
 	}
 	if (counts->h_replenish_err > 0) {
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag] Desc leak in PAGE FRAG ALLOC / DMA MAPPING ERROR\n");
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag] %d descriptor(s) failed page_frag_alloc or dma_map_page\n",
 			   counts->h_replenish_err);
 	}
 	if (reap_total > 0) {
-		ath12k_err(ab, "[mon_diag] Desc leak in PROCESSING PATH BACKUP\n");
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] Desc leak in PROCESSING PATH BACKUP\n");
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag] %d descriptor(s) stuck in reap states STATUS_REAP=%d PACKET_REAP=%d\n",
 			   reap_total,
 			   counts->status_reap, counts->packet_reap);
 	}
 	if (counts->to_hw > 0) {
-		ath12k_err(ab, "[mon_diag] Desc leak in HW NOT RETURNING BUFFERS\n");
-		ath12k_err(ab, "[mon_diag] all %d descriptor(s) are with HW\n",
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] Desc leak in HW NOT RETURNING BUFFERS\n");
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] all %d descriptor(s) are with HW\n",
 			   counts->to_hw);
 	}
 	if (counts->replenish > 0) {
-		ath12k_err(ab, "[mon_diag] ROOT CAUSE: REPLENISH IN FLIGHT\n");
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] ROOT CAUSE: REPLENISH IN FLIGHT\n");
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag] %d descriptor(s) on stack-local replenish list on another CPU\n",
 			   counts->replenish);
 	}
 	if (counts->h_proc_err > 0) {
-		ath12k_err(ab, "[mon_diag] Desc leak in PROCESSING ERROR PATH\n");
-		ath12k_err(ab, "[mon_diag] %d descriptor(s) are in H_PROC_ERR\n",
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] Desc leak in PROCESSING ERROR PATH\n");
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] %d descriptor(s) are in H_PROC_ERR\n",
 			   counts->h_proc_err);
 	}
 	if (counts->unknown == 0 && counts->to_hw == 0 &&
 	    counts->h_proc_err == 0 && reap_total == 0 &&
 	    counts->replenish == 0 && counts->h_replenish_err == 0) {
-		ath12k_err(ab, "[mon_diag] ROOT CAUSE: UNKNOWN\n");
-		ath12k_err(ab,
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON, "[mon_diag] ROOT CAUSE: UNKNOWN\n");
+		ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 			   "[mon_diag] all %d descriptor(s) accounted for but free_list is empty\n",
 			   counts->total);
 	}
-	ath12k_err(ab, MON_DIAG_SEP);
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON, MON_DIAG_SEP);
 }
 
 /**
@@ -284,7 +284,7 @@ ath12k_dp_mon_dump_used_list(struct ath12k_dp *dp)
 	}
 	spin_unlock_bh(&dp_mon->mon_desc_lock);
 
-	ath12k_err(ab,
+	ath12k_dbg(ab, ATH12K_DBG_DP_MON,
 		   "[mon_diag] USED LIST (all %d pdev(s)): total=%d STATUS_REAP=%d PACKET_REAP=%d H_PROC_ERR=%d UNKNOWN=%d\n",
 		   ab->num_radios,
 		   total, status_reap, packet_reap, h_proc_err, unknown);
