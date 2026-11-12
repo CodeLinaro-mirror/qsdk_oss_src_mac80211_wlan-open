@@ -190,6 +190,21 @@ static inline void bss_ref_put(struct cfg80211_registered_device *rdev,
 		tbss = bss_from_pub(bss->pub.transmitted_bss);
 		tbss->refcount--;
 		if (tbss->refcount == 0) {
+			struct cfg80211_bss *nontrans, *tmp_bss;
+
+			/* Detach all nontrans entries before freeing tbss.
+			 * Without this, any entry still on tbss->pub.nontrans_list
+			 * will have a dangling next/prev into freed tbss memory,
+			 * causing UAF when list_del_init is later called on them.
+			 */
+			list_for_each_entry_safe(nontrans, tmp_bss,
+						 &tbss->pub.nontrans_list,
+						 nontrans_list) {
+				pr_debug("cfg80211: detach nontrans bss %pM from tbss %pM\n",
+					 nontrans->bssid, tbss->pub.bssid);
+				list_del_init(&nontrans->nontrans_list);
+			}
+
 			if (tbss->pub.transmitted_bss)
 				list_del_init(&tbss->pub.nontrans_list);
 			if (tbss->in_rbtree == true) {
