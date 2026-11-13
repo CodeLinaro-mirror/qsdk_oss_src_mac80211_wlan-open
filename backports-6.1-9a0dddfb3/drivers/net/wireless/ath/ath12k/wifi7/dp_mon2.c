@@ -1825,6 +1825,7 @@ static void ath12k_dp_rx_mon_ppdu_notify(struct ath12k_dp *dp,
 
 	memset(&event, 0, sizeof(event));
 	event.skb = skb;
+	event.pdev_id = pdev_dp->ar ? ath12k_get_pdev_id(pdev_dp->ar->pdev) : 0;
 
 	ath12k_ppdu_notifier_call_chain(ATH12K_EVENT_PPDU_RX_COMPLETE, &event);
 

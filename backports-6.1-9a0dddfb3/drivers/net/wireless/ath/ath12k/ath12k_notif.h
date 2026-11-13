@@ -65,12 +65,14 @@ struct ath12k_ppdu_tx_info {
  * struct ath12k_ppdu_event - PPDU notifier event wrapper
  * @skb: SKB containing PPDU info (ath12k_ppdu_rx_info or
  *       ath12k_ppdu_tx_info depending on event type)
+ * @pdev_id: Pdev ID of the radio which produced the PPDU notification.
  *
  * Listeners must not hold references to @skb or its data beyond
  * the callback context. The SKB is owned by the driver.
  */
 struct ath12k_ppdu_event {
 	struct sk_buff *skb;      /* SKB containing PPDU info */
+	u8 pdev_id;
 };
 
 /**

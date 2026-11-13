@@ -1245,7 +1245,8 @@ static int ath12k_cfr_ppdu_rx_notifier(struct notifier_block *nb,
 
 	rx_evt = (struct ath12k_ppdu_rx_info *)event->skb->data;
 
-	if (rx_evt->ppdu_info.device_id != ath12k_get_ab_device_id(ar->ab))
+	if (rx_evt->ppdu_info.device_id != ath12k_get_ab_device_id(ar->ab) ||
+	    event->pdev_id != ath12k_get_pdev_id(ar->pdev))
 		return NOTIFY_DONE;
 
 	ath12k_cfr_update_rcc_debug_stats(ar, &rx_evt->ppdu_info);
