@@ -22723,6 +22723,25 @@ int ath12k_wmi_simulate_radar(struct ath12k *ar, u32 radar_params)
 	return ath12k_wmi_send_unit_test_cmd(ar, wmi_ut, dfs_args);
 }
 
+int ath12k_wmi_vdev_disable_fw_timesync(struct ath12k *ar, struct ath12k_link_vif *arvif)
+{
+	struct wmi_unit_test_cmd wmi_ut = {};
+	u32 args[WMI_TIMESYNC_MAX_TEST_ARGS];
+
+	args[WMI_TIMESYNC_TEST_DISABLE] = WMI_TIMESYNC_DISABLE_VAL;
+
+	wmi_ut.vdev_id    = cpu_to_le32(arvif->vdev_id);
+	wmi_ut.module_id  = cpu_to_le32(WMI_TIMESYNC_UNIT_TEST_MODULE);
+	wmi_ut.num_args   = cpu_to_le32(WMI_TIMESYNC_MAX_TEST_ARGS);
+	wmi_ut.diag_token = cpu_to_le32(WMI_TIMESYNC_UNIT_TEST_TOKEN);
+
+	ath12k_dbg(ar->ab, ATH12K_DBG_WMI,
+		   "disable timesync vdev %d link %d\n",
+		   arvif->vdev_id, arvif->link_id);
+
+	return ath12k_wmi_send_unit_test_cmd(ar, wmi_ut, args);
+}
+
 int ath12k_wmi_dbglog_cfg(struct ath12k *ar, u32 param, u64 value)
 {
 	struct ath12k_wmi_pdev *wmi = ar->wmi;

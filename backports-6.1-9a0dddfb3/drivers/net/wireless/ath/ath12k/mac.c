@@ -23452,6 +23452,14 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 		arvif->set_wds_vdev_param = true;
 	}
 
+#ifdef PLATFORM_SDX
+	if (ahvif->vdev_type == WMI_VDEV_TYPE_AP &&
+	    ab->hw_rev == ATH12K_HW_QCN9625_HW10)
+		if (ath12k_wmi_vdev_disable_fw_timesync(ar, arvif))
+			ath12k_warn(ab, "failed to disable fw timesync vdev %d link %d\n",
+				    arvif->vdev_id, arvif->link_id);
+#endif
+
 	return ret;
 
 err_peer_del:
