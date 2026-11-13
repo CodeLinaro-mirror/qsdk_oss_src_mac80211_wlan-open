@@ -118,7 +118,12 @@ struct hal_tlv_64_hdr {
 #define HAL_AST_IDX_INVALID	0xFFFF
 #define HAL_RX_MAX_MCS		12
 #define HAL_RX_MAX_MCS_HT	31
+/* Using QCN_IE VHT MCS 10/11 supported */
+#if defined(CPTCFG_QCN_EXTN) && defined(QCN_IE)
+#define HAL_RX_MAX_MCS_VHT      11
+#else
 #define HAL_RX_MAX_MCS_VHT	9
+#endif /* CPTCFG_QCN_EXTN && QCN_IE */
 #define HAL_RX_MAX_MCS_HE	13
 #define HAL_RX_MAX_MCS_BE	15
 #define HAL_RX_MAX_MCS_BN       23
