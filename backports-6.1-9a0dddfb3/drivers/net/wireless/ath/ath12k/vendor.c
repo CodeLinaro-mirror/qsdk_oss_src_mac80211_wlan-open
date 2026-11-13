@@ -18628,7 +18628,8 @@ ath12k_vendor_spectral_validate_agile_freq(struct wiphy *wiphy,
 			QCA_WLAN_VENDOR_SPECTRAL_SCAN_ERR_PARAM_NOT_INITIALIZED);
 	}
 
-	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FREQUENCY_2]) {
+	if (tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FREQUENCY_2] &&
+	    nla_get_u32(tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_FREQUENCY_2])) {
 		ath12k_warn(ar->ab,
 			    "spectral scan: agile frequency2 not supported yet\n");
 		return ath12k_spectral_scan_start_reply_error(wiphy,
