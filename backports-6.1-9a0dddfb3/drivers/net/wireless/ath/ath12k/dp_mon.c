@@ -5295,7 +5295,8 @@ void ath12k_dp_ext_mon_update_snr(struct hal_rx_mon_ppdu_info *ppdu_info,
 	if (!list_empty(&config->peer_list)) {
 		list_for_each_entry_safe(peer, tmp,
 					 &config->peer_list, list) {
-			if (ether_addr_equal(peer->peer_info.mac_addr,
+			if (!peer->peer_info.ra_addr &&
+			    ether_addr_equal(peer->peer_info.mac_addr,
 					     ppdu_info->nrp_info.mac_addr2)) {
 				peer_avg_snr = peer->peer_info.ta_info.snr_info.avg_snr;
 				snr = ppdu_info->rssi_db_comb_chain_pri20;
