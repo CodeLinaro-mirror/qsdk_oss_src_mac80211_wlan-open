@@ -1965,16 +1965,42 @@ u32 ath12k_wifi8_hal_tasc_mcs_bin_cfg_base(u8 cfg)
 }
 
 /*
- * For each of the 5 UM(Unequal_modulation) groups:
- *   even reg (2*um):     mcs0_9   — packed 3-bit bin values for MCS 0-9
- *   odd  reg (2*um + 1): mcs10_19 — packed 3-bit bin values for MCS 10-19
+ * Pack the 3-bit bin index for HAL_TASC_MCS_PER_REG consecutive MCS values
+ * starting at @first_mcs into a 30-bit register word.
  *
- * cfg_sel is 0-indexed (0..3); the bank is cfg_sel+1 (1..4).
+ * @bin_starts: array of num_bins entries; bin_starts[b] is the first MCS
+ *              index that belongs to bin b.  Must be sorted ascending.
+ * @num_bins:   number of entries in @bin_starts (== HAL_TASC_MCS_BIN_NUM).
+ * @first_mcs:  first MCS index to encode (0 or HAL_TASC_MCS_PER_REG).
  */
-void ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg(struct ath12k_base *ab)
+static u32 ath12k_wifi8_hal_tasc_mcs_bin_val(const u8 *bin_starts, u8 num_bins,
+					     u8 first_mcs)
 {
-	u32 cfg_base, addr;
+	u32 val = 0;
+	u8 mcs, bin;
+	int i;
+
+	for (i = 0; i < HAL_TASC_MCS_PER_REG; i++) {
+		mcs = first_mcs + i;
+		for (bin = num_bins - 1; bin > 0; bin--) {
+			if (mcs >= bin_starts[bin])
+				break;
+		}
+		val |= bin << (i * HAL_TASC_MCS_BIN_BITS);
+	}
+
+	return val;
+}
+
+void ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg(struct ath12k_base *ab,
+					  const u8 *mcs_bin_starts, u8 num_bins)
+{
+	u32 cfg_base, addr, val_mcs0_9, val_mcs10_19;
 	int um;
+
+	val_mcs0_9 = ath12k_wifi8_hal_tasc_mcs_bin_val(mcs_bin_starts, num_bins, 0);
+	val_mcs10_19 = ath12k_wifi8_hal_tasc_mcs_bin_val(mcs_bin_starts, num_bins,
+							 HAL_TASC_MCS_PER_REG);
 
 	ath12k_wifi8_hal_tasc_tx_stream_stats_cfg_mcs_sel(ab, 0);
 
@@ -1982,10 +2008,10 @@ void ath12k_wifi8_hal_tasc_tx_mcs_bin_cfg(struct ath12k_base *ab)
 
 	for (um = 0; um < HAL_TASC_MCS_BIN_CFG_UM_GROUPS; um++) {
 		addr = cfg_base + ((2 * um) * HAL_TASC_MCS_BIN_CFG_STRIDE);
-		ath12k_hif_write32(ab, addr, HAL_TASC_MCS_BIN_VAL_MCS0_9);
+		ath12k_hif_write32(ab, addr, val_mcs0_9);
 
 		addr  = cfg_base + ((2 * um + 1) * HAL_TASC_MCS_BIN_CFG_STRIDE);
-		ath12k_hif_write32(ab, addr,  HAL_TASC_MCS_BIN_VAL_MCS10_19);
+		ath12k_hif_write32(ab, addr,  val_mcs10_19);
 	}
 }
 
@@ -2011,6 +2037,32 @@ void ath12k_wifi8_hal_tasc_tx_latency_ts_mode_cfg(struct ath12k_base *ab,
 	ath12k_hif_write32(ab, HAL_TX_STREAM_STATS_CFG_DWORD2, val);
 }
 
+void ath12k_wifi8_hal_tasc_tx_latency_threshold_cfg(struct ath12k_base *ab, u32 threshold)
+{
+	u32 val, lat_res_us;
+	u32 threshold_hw;
+
+	lat_res_us = HAL_TX_LATENCY_RESOLUTION_TO_US(HAL_TX_LATENCY_RESOLUTION);
+	if (threshold % lat_res_us) {
+		ath12k_err(ab,
+			   "invalid TX latency threshold %u, must be divisible by %u\n",
+			   threshold, lat_res_us);
+		return;
+	}
+
+	threshold_hw = threshold / lat_res_us;
+	if (threshold_hw > FIELD_MAX(HAL_TX_LAT_CFG2_LATENCY_THRESHOLD)) {
+		ath12k_err(ab, "TX latency threshold %u is out of range\n", threshold);
+		return;
+	}
+
+	val = ath12k_hif_read32(ab, HAL_TX_STREAM_STATS_CFG_DWORD2);
+	val &= ~HAL_TX_LAT_CFG2_LATENCY_THRESHOLD;
+	val |= FIELD_PREP(HAL_TX_LAT_CFG2_LATENCY_THRESHOLD, threshold_hw);
+
+	ath12k_hif_write32(ab, HAL_TX_STREAM_STATS_CFG_DWORD2, val);
+}
+
 /*
  * Configure the 5 transmit latency histogram bin boundaries.
  *
@@ -2023,19 +2075,28 @@ void ath12k_wifi8_hal_tasc_tx_latency_ts_mode_cfg(struct ath12k_base *ab,
  *   bin[5]: latency > bins[4]
  *
  */
-void ath12k_wifi8_hal_tasc_tx_latency_bin_cfg(struct ath12k_base *ab)
+void ath12k_wifi8_hal_tasc_tx_latency_bin_cfg(struct ath12k_base *ab,
+					      u16 bins[HAL_TX_LAT_HISTOGRAM_NUM_BINS])
 {
+	u16 s_bins[HAL_TX_LAT_HISTOGRAM_NUM_BINS] = {0};
 	u32 reg3, reg4, reg5;
+	u32 lat_res_us;
+	int i;
 
-	reg3 = FIELD_PREP(HAL_TX_LAT_CFG3_BIN0, HAL_TX_LATENCY_BIN0) |
-	       FIELD_PREP(HAL_TX_LAT_CFG3_BIN1, HAL_TX_LATENCY_BIN1);
+	lat_res_us = HAL_TX_LATENCY_RESOLUTION_TO_US(HAL_TX_LATENCY_RESOLUTION);
 
-	reg4 = FIELD_PREP(HAL_TX_LAT_CFG4_BIN2, HAL_TX_LATENCY_BIN2) |
-	       FIELD_PREP(HAL_TX_LAT_CFG4_BIN3, HAL_TX_LATENCY_BIN3);
+	for (i = 0; i < HAL_TX_LAT_HISTOGRAM_NUM_BINS; i++)
+		s_bins[i] = bins[i] / lat_res_us;
+
+	reg3 = FIELD_PREP(HAL_TX_LAT_CFG3_BIN0, s_bins[0]) |
+	       FIELD_PREP(HAL_TX_LAT_CFG3_BIN1, s_bins[1]);
+
+	reg4 = FIELD_PREP(HAL_TX_LAT_CFG4_BIN2, s_bins[2]) |
+	       FIELD_PREP(HAL_TX_LAT_CFG4_BIN3, s_bins[3]);
 
 	reg5 = ath12k_hif_read32(ab, HAL_TX_STREAM_STATS_CFG_DWORD5);
 	reg5 &= ~HAL_TX_LAT_CFG5_BIN4;
-	reg5 |= FIELD_PREP(HAL_TX_LAT_CFG5_BIN4, HAL_TX_LATENCY_BIN4);
+	reg5 |= FIELD_PREP(HAL_TX_LAT_CFG5_BIN4, s_bins[4]);
 
 	ath12k_hif_write32(ab, HAL_TX_STREAM_STATS_CFG_DWORD3, reg3);
 
