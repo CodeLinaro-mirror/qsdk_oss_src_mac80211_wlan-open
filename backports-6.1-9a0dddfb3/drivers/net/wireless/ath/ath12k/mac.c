@@ -12804,6 +12804,11 @@ static int ath12k_mac_initiate_hw_scan(struct ieee80211_hw *hw,
 		     !is_zero_ether_addr(req->bssid)))
 			memcpy(arvif->bssid, req->bssid, ETH_ALEN);
 
+		ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_SCAN, ATH12K_DBG_L0,
+				 "[vdev_id : %s radio_idx : %u] create scan vdev with link ID %d bssid=%pM\n",
+				 ATH12K_INVALID_VDEV_ID, ar->radio_idx, arvif->link_id,
+				 arvif->bssid);
+
 		ret = ath12k_mac_vdev_create(ar, arvif, false);
 		if (ret) {
 			ath12k_mac_unassign_link_vif(arvif);
@@ -22918,6 +22923,7 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 	u32 rep_ul_resp;
 	struct ath12k_dp_peer_create_params params = {};
 	enum ath12k_debug_mask_level dbg_lvl;
+	bool rand = false;
 
 	lockdep_assert_wiphy(hw->wiphy);
 
@@ -23008,6 +23014,7 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 			 * vif->addr, causing a duplicate MAC assert in FW.
 			 */
 			eth_random_addr(link_addr);
+			rand = true;
 			memcpy(arvif->bssid, link_addr, ETH_ALEN);
 		} else if (arvif->link_id == ATH12K_DEFAULT_SCAN_LINK &&
 		    !is_zero_ether_addr(arvif->bssid)) {
@@ -23019,11 +23026,14 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 			 */
 			memcpy(link_addr, link_conf->addr, ETH_ALEN);
 			if ((ATH12K_SCAN_LINKS_MASK & BIT(arvif->link_id)) &&
-			    vif->valid_links)
+			    vif->valid_links) {
 				eth_random_addr(link_addr);
+				rand = true;
+			}
 			memcpy(arvif->bssid, link_addr, ETH_ALEN);
 		} else {
 			eth_random_addr(link_addr);
+			rand = true;
 			memcpy(arvif->bssid, link_addr, ETH_ALEN);
 		}
 		if (link_conf)
@@ -23035,9 +23045,16 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 			/* Generate mac address for bridge vap */
 			/* To Do: Need to check duplicate? */
 			eth_random_addr(arvif->bssid);
+			rand = true;
 			memcpy(link_addr, arvif->bssid, ETH_ALEN);
 		}
 	}
+
+	ath12k_dbg(ab, ATH12K_DBG_MAC,
+		   "[radio_idx : %u] vdev create params rand %u, addr %pM, link %u, link_id %u, scan_vif %u, valid_links 0x%x, link_conf %p\n",
+		   ar->radio_idx, rand, link_addr, link_id, arvif->link_id,
+		   arvif->is_scan_vif, vif->valid_links, link_conf);
+
 	/* Send vdev stats offload commands to firmware before first vdev
 	 * creation. ie., when num_created_vdevs = 0
 	 */
