@@ -47,6 +47,7 @@ struct ath12k_ppdu_rx_stats_info;
 #define DP_RXDMA_MON_STATUS_RING_SIZE(ab)	({ (void)(ab); 1024; })
 #define DP_RXDMA_MONITOR_DESC_RING_SIZE(ab)	({ (void)(ab); 4096; })
 #define DP_RXDMA_MON_RING_FILL_LVL(ab)	({ (void)(ab); 512;  })
+#define DP_MON_ENABLE_DESC_DBG(ab)	({ (void)(ab); 0; })
 
 #else
 #define DP_RXDMA_MON_STATUS_RING_SIZE(ab)	ath12k_cfg_get(ab, \
@@ -55,6 +56,8 @@ struct ath12k_ppdu_rx_stats_info;
 	ATH12K_INI_DP_RXDMA_MONITOR_DESC_RING_SIZE)
 #define DP_RXDMA_MON_RING_FILL_LVL(ab)		ath12k_cfg_get(ab, \
 	ATH12K_INI_DP_MON_RING_FILL_LVL)
+#define DP_MON_ENABLE_DESC_DBG(ab)		ath12k_cfg_get(ab, \
+	ATH12K_INI_DP_ENABLE_MON_DESC_DBG)
 #endif
 
 #define ATH12K_DP_MON_TX_BUF_SIZE	2048
@@ -397,6 +400,7 @@ struct ath12k_dp_mon {
 	u32 mon_dst_ring_size;
 	u32 mon_num_ppdu_desc;
 	u32 default_fill_lvl;
+	u32 enable_mon_desc_dbg;
 };
 
 enum dp_monitor_type {
@@ -1209,6 +1213,11 @@ static inline bool
 ath12k_dp_mon_rx_get_quad_ring_support(struct ath12k_dp *dp)
 {
 	return dp->hw_params->quad_ring_monitor_support;
+}
+
+static inline bool ath12k_dp_mon_get_desc_dbg(struct ath12k_dp_mon *dp_mon)
+{
+	return dp_mon->enable_mon_desc_dbg;
 }
 
 /* Wrapper functions for RX and TX buffer replenishment */

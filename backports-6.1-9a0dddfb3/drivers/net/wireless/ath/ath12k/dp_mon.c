@@ -3225,6 +3225,13 @@ void ath12k_dp_mon_pdev_rx_srng_cleanup(struct ath12k_pdev_dp *dp_pdev)
 }
 EXPORT_SYMBOL(ath12k_dp_mon_pdev_rx_srng_cleanup);
 
+/* Read "enable_mon_desc_dbg" (1-enable, 0-disable; default 0) from ini */
+void ath12k_dp_mon_set_desc_dbg (struct ath12k_dp *dp)
+{
+	dp->dp_mon->enable_mon_desc_dbg = !!DP_MON_ENABLE_DESC_DBG(dp->ab);
+}
+EXPORT_SYMBOL(ath12k_dp_mon_set_desc_dbg );
+
 void ath12k_dp_mon_cfg_init(struct ath12k_dp *dp)
 {
 	struct ath12k_base *ab = dp->ab;
@@ -3236,6 +3243,7 @@ void ath12k_dp_mon_cfg_init(struct ath12k_dp *dp)
 	dp_mon->mon_dst_ring_size = DP_RXDMA_MONITOR_DST_RING_SIZE(ab);
 	dp_mon->mon_num_ppdu_desc = DP_MON_NUM_PPDU_DESC(ab);
 	dp_mon->default_fill_lvl =  DP_RXDMA_MON_RING_FILL_LVL(ab);
+	ath12k_dp_mon_set_desc_dbg (dp);
 }
 EXPORT_SYMBOL(ath12k_dp_mon_cfg_init);
 
@@ -3886,10 +3894,12 @@ void ath12k_dp_mon_rx_process_low_thres(struct ath12k_dp *dp)
 	spin_unlock_bh(&dp_mon->mon_desc_lock);
 	spin_unlock_bh(&srng->lock);
 
-	if (req_entries)
+	if (req_entries) {
 		ath12k_dp_mon_rx_buf_replenish(dp, rx_ring, &list, req_entries);
-	else
-		ath12k_dp_mon_rx_desc_starvation_debug(dp, num_free);
+	} else {
+		if (ath12k_dp_mon_get_desc_dbg(dp_mon))
+			ath12k_dp_mon_rx_desc_starvation_debug(dp, num_free);
+	}
 }
 EXPORT_SYMBOL(ath12k_dp_mon_rx_process_low_thres);
 
