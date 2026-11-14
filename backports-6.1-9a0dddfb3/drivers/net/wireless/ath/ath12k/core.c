@@ -3206,6 +3206,11 @@ int ath12k_wsi_bypass_precheck(struct ath12k_base *ab, unsigned int value,
 		return -EPERM;
 	}
 
+	if (ath12k_scan_radio_supported(ar->pdev)) {
+		ath12k_err(ab, "Invalid operation on the Scan radio\n");
+		return -EINVAL;
+	}
+
 	return 0;
 }
 
