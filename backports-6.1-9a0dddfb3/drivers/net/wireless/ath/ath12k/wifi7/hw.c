@@ -219,6 +219,13 @@ static struct ath12k_hw_ring_mask ath12k_wifi7_hw_ring_mask_qcn9274_msi8 = {
 		0, 0, 0,
 		ATH12K_HOST2RXMON_RING_MASK_0,
 	},
+	.tx_mon_dest = {
+		[0] = ATH12K_TX_MON_RING_MASK_0,
+		[1] = ATH12K_TX_MON_RING_MASK_1,
+	},
+	.host2txmon = {
+		[1] = ATH12K_HOST2TX_MON_RING_MASK_0,
+	},
         .rx_mon_dest = {
                 0, 0,
 		ATH12K_RX_MON_RING_MASK_0,
