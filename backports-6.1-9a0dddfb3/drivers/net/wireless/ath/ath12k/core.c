@@ -3599,7 +3599,8 @@ u8 ath12k_core_get_drv_supp_vdevs_per_radio(struct ath12k_base *ab)
 	}
 #endif
 
-	if (ab->ag && ab->ag->num_devices >= ATH12K_MIN_NUM_DEVICES_NLINK)
+	if (ab->ag && ab->ag->num_devices >= ATH12K_MIN_NUM_DEVICES_NLINK &&
+	    ath12k_core_bridge_link_allowed(ab))
 		return num_vdevs + TARGET_NUM_BRIDGE_VDEVS;
 
 	return num_vdevs;
@@ -3639,7 +3640,7 @@ bool ath12k_core_is_vdev_limit_reached(struct ath12k *ar,
 	num_created_bridge_vdevs = ar->num_created_bridge_vdevs;
 
 	if (is_bridge_vdev &&
-	    num_created_bridge_vdevs > (TARGET_NUM_BRIDGE_VDEVS - 1)) {
+	    num_created_bridge_vdevs >= TARGET_NUM_BRIDGE_VDEVS) {
 		ath12k_err(ab, "failed to create bridge vdev, reached max bridge vdev limit: %d[%d]\n",
 			   num_created_bridge_vdevs, TARGET_NUM_BRIDGE_VDEVS);
 		return true;
