@@ -36148,7 +36148,7 @@ int ath12k_mac_op_set_monitor_flags(struct ieee80211_hw *hw,
 
 	lockdep_assert_wiphy(hw->wiphy);
 
-	ath12k_dbg(NULL, ATH12K_DBG_DP_MON_TX | ATH12K_DBG_DP_MON,
+	ath12k_dbg(NULL, ATH12K_DBG_DP_MON_TX | ATH12K_DBG_DP_MON | ATH12K_DBG_MAC,
 		   "Monitor Flags update received 0x%X :\n", flags);
 
 	if (!(flags & MONITOR_FLAG_CHANGED)) {
