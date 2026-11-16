@@ -1886,6 +1886,7 @@ static struct ath12k_dp_arch_ops ath12k_wifi8_dp_arch_ops = {
 	.peer_rx_tid_svld_reset = ath12k_wifi8_peer_rx_tid_svld_reset,
 	.get_coredump_seg_count = ath12k_wifi8_dp_get_coredump_seg_count,
 	.get_coredump_segs = ath12k_wifi8_dp_get_coredump_segs,
+	.dp_peer_release = ath12k_wifi8_dp_peer_release,
 	.peer_tid_drop = ath12k_wifi8_dp_peer_tid_drop,
 };
 

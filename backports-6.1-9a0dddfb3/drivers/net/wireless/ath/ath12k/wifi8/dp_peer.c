@@ -673,7 +673,6 @@ void ath12k_wifi8_dp_peer_unregister(struct ath12k_hw *ah, struct ath12k_dp *dp,
 	spin_lock_bh(&dp_hw->peer_list_lock);
 	list_del(&dp_peer->list);
 	spin_unlock_bh(&dp_hw->peer_list_lock);
-	kref_put(&dp_peer->refcount, ath12k_wifi8_dp_peer_release);
 }
 
 void ath12k_wifi8_dp_peer_reo_cmd_flush(struct ath12k_dp *dp,
