@@ -1129,6 +1129,8 @@ irqreturn_t ath12k_umac_reset_interrupt_handler(int irq, void *arg)
 	u64 timestamp;
 	bool has_valid_event = false;
 	int htt_msg;
+	u32 q6_crash_reason_register = HAL_PMM_REG_BASE(&ab->hal) +
+				ATH12K_PPT_ADDR_OFFSET(PMM_Q6_CRASH_REASON);
 
 	shmem_vaddr = umac_reset->shmem_vaddr_aligned;
 
@@ -1140,12 +1142,6 @@ irqreturn_t ath12k_umac_reset_interrupt_handler(int irq, void *arg)
 
 	/* Read event message */
 	t2h_msg = shmem_vaddr->t2h_msg;
-
-	/* Check if any valid events are present */
-	if (!t2h_msg) {
-		/* No events - spurious interrupt */
-		return IRQ_HANDLED;
-	}
 
 	/* Capture timestamp immediately for all events */
 	timestamp = jiffies_to_msecs(jiffies);
@@ -1177,7 +1173,7 @@ irqreturn_t ath12k_umac_reset_interrupt_handler(int irq, void *arg)
 		has_valid_event = true;
 	}
 
-	if (u32_get_bits(t2h_msg, HTT_ATH12K_UMAC_RESET_T2H_INDICATE_TARGET_RECOVERY))
+	if (!has_valid_event && ath12k_hif_read32(ab, q6_crash_reason_register))
 		has_valid_event = true;
 
 	/* Only schedule tasklet if we have valid events */
@@ -1201,6 +1197,8 @@ void ath12k_dp_umac_reset_handle(struct ath12k_base *ab)
 	unsigned long flags;
 	u32 t2h_msg;
 	int i;
+	u32 q6_crash_reason_register = HAL_PMM_REG_BASE(&ab->hal) +
+				ATH12K_PPT_ADDR_OFFSET(PMM_Q6_CRASH_REASON);
 
 	shmem_vaddr = umac_reset->shmem_vaddr_aligned;
 	if (!shmem_vaddr) {
@@ -1221,11 +1219,6 @@ void ath12k_dp_umac_reset_handle(struct ath12k_base *ab)
 
 	t2h_msg = shmem_vaddr->t2h_msg;
 	shmem_vaddr->t2h_msg = 0;
-
-	if (u32_get_bits(t2h_msg, HTT_ATH12K_UMAC_RESET_T2H_INDICATE_TARGET_RECOVERY)) {
-		ath12k_dp_arch_peer_tid_drop(dp, 1);
-		return;
-	}
 
 	rx_event = ATH12K_UMAC_RESET_RX_EVENT_NONE;
 
@@ -1252,6 +1245,15 @@ void ath12k_dp_umac_reset_handle(struct ath12k_base *ab)
 	if (u32_get_bits(t2h_msg, HTT_ATH12K_UMAC_RESET_T2H_DO_POST_RESET_COMPLETE)) {
 		rx_event |= ATH12K_UMAC_RESET_DO_POST_RESET_COMPLETE;
 		num_event++;
+	}
+
+	if (ath12k_hif_read32(ab, q6_crash_reason_register))
+		ath12k_dp_arch_peer_tid_drop(dp, 1);
+
+	if (num_event == 0) {
+		ath12k_dbg(ab, ATH12K_DBG_DP_UMAC_RESET,
+			   "num_event is zero, return here\n");
+		return;
 	}
 
 	ath12k_dbg(ab, ATH12K_DBG_DP_UMAC_RESET, "Deduced rx event:%d num:%d\n", rx_event, num_event);
