@@ -78,6 +78,7 @@ static void ath12k_pci_select_static_window(struct ath12k_base *ab)
 {
 	struct ath12k_pci *ab_pci = ath12k_pci_priv(ab);
 	const struct ath12k_reg_base *reg_base = ab_pci->reg_base;
+	unsigned long flags;
 	u32 umac_window;
 	u32 ce_window;
 	u32 window;
@@ -94,9 +95,9 @@ static void ath12k_pci_select_static_window(struct ath12k_base *ab)
 	window = (umac_window << reg_base->umac_window_shift) |
 		  (ce_window << reg_base->ce_window_shift);
 
-	spin_lock_bh(&ab_pci->window_lock);
+	spin_lock_irqsave(&ab_pci->window_lock, flags);
 	ab_pci->register_window = window;
-	spin_unlock_bh(&ab_pci->window_lock);
+	spin_unlock_irqrestore(&ab_pci->window_lock, flags);
 
 	iowrite32(WINDOW_ENABLE_BIT | window,
 		  ab->mem + ab_pci->window_reg_addr);
@@ -754,6 +755,7 @@ u32 ath12k_pci_read32(struct ath12k_base *ab, u32 offset)
 {
 	struct ath12k_pci *ab_pci = ath12k_pci_priv(ab);
 	u32 val, window_start;
+	unsigned long flags;
 	int ret = 0;
 
 	/* for offset beyond BAR + 4K - 32, may
@@ -773,7 +775,7 @@ u32 ath12k_pci_read32(struct ath12k_base *ab, u32 offset)
 			window_start = WINDOW_START;
 
 		if (window_start == WINDOW_START) {
-			spin_lock_bh(&ab_pci->window_lock);
+			spin_lock_irqsave(&ab_pci->window_lock, flags);
 			ath12k_pci_select_window(ab_pci, offset);
 
 			if (ath12k_pci_is_offset_within_mhi_region(offset)) {
@@ -784,7 +786,7 @@ u32 ath12k_pci_read32(struct ath12k_base *ab, u32 offset)
 				val = ioread32(ab->mem + window_start +
 					       (offset & WINDOW_RANGE_MASK));
 			}
-			spin_unlock_bh(&ab_pci->window_lock);
+			spin_unlock_irqrestore(&ab_pci->window_lock, flags);
 		} else {
 			val = ioread32(ab->mem + window_start +
 				       (offset & WINDOW_RANGE_MASK));
@@ -803,6 +805,7 @@ void ath12k_pci_write32(struct ath12k_base *ab, u32 offset, u32 value)
 {
 	struct ath12k_pci *ab_pci = ath12k_pci_priv(ab);
 	u32 window_start;
+	unsigned long flags;
 	int ret = 0;
 
 	/* for offset beyond BAR + 4K - 32, may
@@ -822,7 +825,7 @@ void ath12k_pci_write32(struct ath12k_base *ab, u32 offset, u32 value)
 			window_start = WINDOW_START;
 
 		if (window_start == WINDOW_START) {
-			spin_lock_bh(&ab_pci->window_lock);
+			spin_lock_irqsave(&ab_pci->window_lock, flags);
 			ath12k_pci_select_window(ab_pci, offset);
 
 			if (ath12k_pci_is_offset_within_mhi_region(offset)) {
@@ -833,7 +836,7 @@ void ath12k_pci_write32(struct ath12k_base *ab, u32 offset, u32 value)
 				iowrite32(value, ab->mem + window_start +
 					  (offset & WINDOW_RANGE_MASK));
 			}
-			spin_unlock_bh(&ab_pci->window_lock);
+			spin_unlock_irqrestore(&ab_pci->window_lock, flags);
 		} else {
 			iowrite32(value, ab->mem + window_start +
 				  (offset & WINDOW_RANGE_MASK));

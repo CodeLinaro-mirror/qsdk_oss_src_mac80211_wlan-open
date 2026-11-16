@@ -3336,6 +3336,8 @@ void ath12k_wifi8_dp_peer_tid_drop(struct ath12k_dp *dp, u8 value)
 	struct ath12k *ar;
 	int i, j;
 
+	ath12k_info(ab, "Set MSDU drop:%d\n", value);
+
 	for (i = 0; i < ag->num_hw; i++) {
 		ah = ath12k_ag_to_ah(ag, i);
 		if (!ah)
