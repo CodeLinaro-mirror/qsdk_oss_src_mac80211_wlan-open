@@ -20051,27 +20051,9 @@ static void ath12k_mac_copy_he_cap(struct ath12k *ar,
 	/* 80PLUS80 is not supported */
 	he_cap_elem->phy_cap_info[0] &=
 		~IEEE80211_HE_PHY_CAP0_CHANNEL_WIDTH_SET_80PLUS80_MHZ_IN_5G;
-
-	/* Clamp the Beamformee Number of Sounding Dimensions fields (both
-	 * <=80MHz and >80MHz) to the minimum of what firmware reports and
-	 * the actual number of Tx chains, instead of blindly overwriting
-	 * with num_tx_chains - 1. If firmware already reports fewer
-	 * sounding dimensions than num_tx_chains - 1, that lower firmware
-	 * value must be preserved rather than being raised.
-	 */
-	u8 target_snd_dim_cap_under80 = he_cap_elem->phy_cap_info[5] &
-		IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_UNDER_80MHZ_MASK;
-	u8 target_snd_dim_cap_above80 = (he_cap_elem->phy_cap_info[5] &
-		IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_ABOVE_80MHZ_MASK) >> 3;
-	u8 max_dim_cap = num_tx_chains - 1;
 	he_cap_elem->phy_cap_info[5] &=
 		~IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_UNDER_80MHZ_MASK;
-	he_cap_elem->phy_cap_info[5] |=
-		min_t(u8, target_snd_dim_cap_under80, max_dim_cap);
-	he_cap_elem->phy_cap_info[5] &=
-		~IEEE80211_HE_PHY_CAP5_BEAMFORMEE_NUM_SND_DIM_ABOVE_80MHZ_MASK;
-	he_cap_elem->phy_cap_info[5] |=
-		min_t(u8, target_snd_dim_cap_above80, max_dim_cap) << 3;
+	he_cap_elem->phy_cap_info[5] |= num_tx_chains - 1;
 
 	switch (iftype) {
 	case NL80211_IFTYPE_AP:
@@ -20299,7 +20281,6 @@ static void ath12k_mac_copy_eht_cap(struct ath12k *ar,
 				    struct ath12k_band_cap *band_cap,
 				    struct ieee80211_he_cap_elem *he_cap_elem,
 				    int iftype,
-				    enum nl80211_band band,
 				    struct ieee80211_sta_eht_cap *eht_cap)
 {
 	struct ieee80211_eht_cap_elem_fixed *eht_cap_elem = &eht_cap->eht_cap_elem;
@@ -20316,65 +20297,6 @@ static void ath12k_mac_copy_eht_cap(struct ath12k *ar,
 	       sizeof(eht_cap_elem->mac_cap_info));
 	memcpy(eht_cap_elem->phy_cap_info, band_cap->eht_cap_phy_info,
 	       sizeof(eht_cap_elem->phy_cap_info));
-
-	/* 320 MHz operation (and therefore the associated Beamformee SS,
-	 * Beamformee Number of Sounding Dimensions / MU Beamformer /
-	 * non-OFDMA UL MU-MIMO capability fields for 320 MHz) is only
-	 * defined for the 6 GHz band.
-	 */
-	if (band != NL80211_BAND_6GHZ) {
-		eht_cap_elem->phy_cap_info[0] &=
-			~IEEE80211_EHT_PHY_CAP0_320MHZ_IN_6GHZ;
-		eht_cap_elem->phy_cap_info[1] &=
-			~IEEE80211_EHT_PHY_CAP1_BEAMFORMEE_SS_320MHZ_MASK;
-		eht_cap_elem->phy_cap_info[2] &=
-			~IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_320MHZ_MASK;
-		eht_cap_elem->phy_cap_info[3] &=
-			~IEEE80211_EHT_PHY_CAP3_SOUNDING_DIM_320MHZ_MASK;
-		eht_cap_elem->phy_cap_info[7] &=
-			~(IEEE80211_EHT_PHY_CAP7_NON_OFDMA_UL_MU_MIMO_320MHZ |
-			  IEEE80211_EHT_PHY_CAP7_MU_BEAMFORMER_320MHZ);
-	}
-
-	/* Clamp EHT Beamformee Number of Sounding Dimensions for 80/160/320 MHz
-	 * to the minimum of what firmware reports and the actual number of Tx
-	 * chains, instead of blindly overwriting with num_tx_chains - 1. If
-	 * firmware already reports fewer sounding dimensions than
-	 * num_tx_chains - 1, that lower firmware value must be preserved
-	 * rather than being raised.
-	 */
-	u8 max_dim_cap = ar->num_tx_chains - 1;
-	u8 target_snd_dim_cap80 = eht_cap_elem->phy_cap_info[2] &
-		IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_80MHZ_MASK;
-	u8 target_snd_dim_cap160 = (eht_cap_elem->phy_cap_info[2] &
-		IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_160MHZ_MASK) >> 3;
-	/* 320MHz field: 2 LSBs in byte 2 [7:6], MSB in byte 3 [0].
-	 * Only meaningful for the 6 GHz band; already cleared above for
-	 * other bands so target_snd_dim_cap320 naturally evaluates to 0.
-	 */
-	u8 target_snd_dim_cap320 = ((eht_cap_elem->phy_cap_info[2] &
-		IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_320MHZ_MASK) >> 6) |
-		((eht_cap_elem->phy_cap_info[3] &
-		  IEEE80211_EHT_PHY_CAP3_SOUNDING_DIM_320MHZ_MASK) << 2);
-	u8 cap_dim_80 = min_t(u8, target_snd_dim_cap80, max_dim_cap);
-	u8 cap_dim_160 = min_t(u8, target_snd_dim_cap160, max_dim_cap);
-	u8 cap_dim_320 = (band == NL80211_BAND_6GHZ) ?
-		min_t(u8, target_snd_dim_cap320, max_dim_cap) : 0;
-
-	eht_cap_elem->phy_cap_info[2] &=
-		~IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_80MHZ_MASK;
-	eht_cap_elem->phy_cap_info[2] |= cap_dim_80;
-	eht_cap_elem->phy_cap_info[2] &=
-		~IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_160MHZ_MASK;
-	eht_cap_elem->phy_cap_info[2] |= cap_dim_160 << 3;
-	eht_cap_elem->phy_cap_info[2] &=
-		~IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_320MHZ_MASK;
-	eht_cap_elem->phy_cap_info[2] |= (cap_dim_320 << 6) &
-		IEEE80211_EHT_PHY_CAP2_SOUNDING_DIM_320MHZ_MASK;
-	eht_cap_elem->phy_cap_info[3] &=
-		~IEEE80211_EHT_PHY_CAP3_SOUNDING_DIM_320MHZ_MASK;
-	eht_cap_elem->phy_cap_info[3] |= (cap_dim_320 >> 2) &
-		IEEE80211_EHT_PHY_CAP3_SOUNDING_DIM_320MHZ_MASK;
 
 	/* Advertise EHT Duplicate in 6 GHz (MCS14) when firmware
 	 * reports hardware support. Per-BSS enablement is controlled
@@ -20513,7 +20435,7 @@ static int ath12k_mac_copy_sband_iftype_data(struct ath12k *ar,
 				ath12k_mac_setup_he_6ghz_cap(cap, band_cap);
 		}
 		ath12k_mac_copy_eht_cap(ar, band_cap, &he_cap->he_cap_elem, i,
-					band, &data[idx].eht_cap);
+					&data[idx].eht_cap);
 		ath12k_mac_copy_uhr_cap(ar, band_cap, i,
 					&data[idx].uhr_cap, &data[idx].npca_info);
 		idx++;
