@@ -197,6 +197,7 @@ static int ath12k_wifi8_wsi_bypass_remove(struct ath12k_base *ab,
 	ret = ath12k_core_mlo_setup(ag);
 	if (ret) {
 		ath12k_err(ab, "MLO setup failed %d\n", ret);
+		mutex_unlock(&ag->mutex);
 		return ret;
 	}
 	mutex_unlock(&ag->mutex);
