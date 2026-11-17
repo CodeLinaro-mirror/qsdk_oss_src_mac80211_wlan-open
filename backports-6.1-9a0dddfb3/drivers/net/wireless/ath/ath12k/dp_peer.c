@@ -798,6 +798,14 @@ int ath12k_dp_link_peer_assign(struct ath12k *ar, u8 vdev_id,
 		goto err_dp_peer;
 	}
 
+	if (hw_link_id >= ATH12K_DP_PEER_MAX_MLO_LINKS) {
+		ath12k_err(ar->ab,
+			   "hw_link_id %u out of bounds (max %u) for peer %pM\n",
+			   hw_link_id, ATH12K_DP_PEER_MAX_MLO_LINKS - 1, addr);
+		ret = -EINVAL;
+		goto err_dp_peer;
+	}
+
 	peer->link_id = link_id;
 	peer->dp_peer = dp_peer;
 
