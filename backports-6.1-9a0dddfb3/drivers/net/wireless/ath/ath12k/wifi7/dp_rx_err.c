@@ -443,7 +443,6 @@ ath12k_wifi7_dp_process_wbm_rx_packets(struct ath12k_dp *dp,
 {
 	struct rx_msdu_desc_info *rx_msdu_info;
 	struct rx_mpdu_desc_info *rx_mpdu_info;
-	struct rx_tlv_info_1 prev_tlv = {0};
 	struct ath12k_dp_hw_group *dp_hw_grp = dp->dp_hw_grp;
 	struct sk_buff *msdu;
 	struct ath12k_dp_hw_link *hw_links = dp_hw_grp->hw_links;
@@ -472,6 +471,7 @@ ath12k_wifi7_dp_process_wbm_rx_packets(struct ath12k_dp *dp,
 	for (msdu_idx = 0; msdu_idx < num_msdus; msdu_idx++) {
 		struct hal_rx_spd_data *spd_desc_l = &rx_spd[msdu_idx];
 		struct ieee80211_rx_status rx_status = {0};
+		struct rx_tlv_info_1 prev_tlv = {0};
 		enum hal_wbm_rel_src_module src =
 			spd_desc_l->wbm.release_source_module;
 		bool stats_needed = false;
