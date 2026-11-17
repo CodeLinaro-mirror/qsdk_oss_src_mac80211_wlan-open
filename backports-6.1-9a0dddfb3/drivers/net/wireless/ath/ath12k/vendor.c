@@ -18470,6 +18470,7 @@ void ath12k_vendor_event_chain_mask_changed(struct ath12k *ar, int ifindex)
 #define SPECTRAL_SCALING_RSSI_THRESH		5
 #define SPECTRAL_IPQ8074_DEFAULT_MAX_GAIN	62
 #define ATH12K_SPECTRAL_RECAPTURE_SCAN_PERIOD_THRESHOLD	52
+#define ATH12K_SPECTRAL_AGILE_CAP_ATTR_COUNT	4
 
 /* Helpers for parsing spectral scan NL attrs into param fields. */
 #define ATTR_U32(id, fptr) do {				\
@@ -18521,21 +18522,21 @@ ath12k_spectral_scan_policy[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_MAX + 1] =
 	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_DEBUG_LEVEL] = { .type = NLA_U32 },
 	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_DMA_RING_DEBUG] = { .type = NLA_U8 },
 	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_DMA_BUFFER_DEBUG] = { .type = NLA_U8 },
+	[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_GET_AGILE_CAP] = { .type = NLA_FLAG },
 };
 
-/* Returns the ath12k radio for a spectral vendor command.
+/* Returns the ath12k radio selected by a spectral vendor command.
  *
  * Reads NL80211_ATTR_WIPHY_RADIO_INDEX from the outer nl80211 message via
- * rdev->cur_cmd_info->attrs[], maps it to the ar, and verifies at least one
- * vdev is active (required for WMI spectral commands).
+ * rdev->cur_cmd_info->attrs[] and maps it to the ar.
  *
  * Must be called with the wiphy lock held.
  */
-static struct ath12k *ath12k_spectral_get_ar(struct wiphy *wiphy)
+static struct ath12k *ath12k_spectral_get_ar_by_id(struct wiphy *wiphy,
+						   u8 *radio_idx)
 {
 	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
-	struct ath12k *ar;
-	u8 radio_idx;
+	u8 requested_radio_idx;
 
 	/* cur_cmd_info is set by nl80211_vendor_cmd() before dispatching
 	 * and cleared after; it is always non-NULL here, but guard defensively
@@ -18548,9 +18549,20 @@ static struct ath12k *ath12k_spectral_get_ar(struct wiphy *wiphy)
 		return NULL;
 	}
 
-	radio_idx = nla_get_u8(rdev->cur_cmd_info->attrs[NL80211_ATTR_WIPHY_RADIO_INDEX]);
+	requested_radio_idx =
+		nla_get_u8(rdev->cur_cmd_info->attrs[NL80211_ATTR_WIPHY_RADIO_INDEX]);
+	if (radio_idx)
+		*radio_idx = requested_radio_idx;
 
-	ar = ath12k_get_radio_by_id(wiphy, radio_idx);
+	return ath12k_get_radio_by_id(wiphy, requested_radio_idx);
+}
+
+static struct ath12k *ath12k_spectral_get_ar(struct wiphy *wiphy)
+{
+	struct ath12k *ar;
+	u8 radio_idx;
+
+	ar = ath12k_spectral_get_ar_by_id(wiphy, &radio_idx);
 	if (!ar)
 		return NULL;
 
@@ -19311,15 +19323,69 @@ static int ath12k_vendor_spectral_get_diag(struct wiphy *wiphy,
 	return cfg80211_vendor_cmd_reply(skb);
 }
 
+static int ath12k_vendor_spectral_get_agile_cap(struct wiphy *wiphy,
+						struct ath12k *ar)
+{
+	struct ath12k_pdev_cap *cap = &ar->pdev->cap;
+	struct sk_buff *skb;
+
+	if (!cap->num_chainmask_caps)
+		return -ENODATA;
+
+	skb = cfg80211_vendor_cmd_alloc_reply_skb(wiphy,
+						  ATH12K_SPECTRAL_AGILE_CAP_ATTR_COUNT *
+						  nla_total_size(0));
+	if (!skb)
+		return -ENOMEM;
+
+	if (cap->agile_spectral_cap &&
+	    nla_put_flag(skb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CAP_AGILE_SPECTRAL))
+		goto nla_put_failure;
+	if (cap->agile_spectral_cap_160 &&
+	    nla_put_flag(skb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CAP_AGILE_SPECTRAL_160))
+		goto nla_put_failure;
+	if (cap->agile_spectral_cap_80p80 &&
+	    nla_put_flag(skb,
+			 QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CAP_AGILE_SPECTRAL_80_80))
+		goto nla_put_failure;
+	if (cap->agile_spectral_cap_320 &&
+	    nla_put_flag(skb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CAP_AGILE_SPECTRAL_320))
+		goto nla_put_failure;
+
+	return cfg80211_vendor_cmd_reply(skb);
+
+nla_put_failure:
+	kfree_skb(skb);
+	return -EMSGSIZE;
+}
+
 static int ath12k_vendor_spectral_get_cap(struct wiphy *wiphy,
 					  struct wireless_dev *wdev,
 					  const void *data, int data_len)
 {
+	struct nlattr *tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_MAX + 1];
 	struct sk_buff *skb;
 	struct ath12k *ar;
+	bool agile_cap = false;
+	int ret;
 
-	ar = ath12k_spectral_get_ar(wiphy);
-	if (!ar || !ar->spectral.enabled)
+	if (data && data_len) {
+		ret = nla_parse(tb, QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_CONFIG_MAX,
+				data, data_len, ath12k_spectral_scan_policy, NULL);
+		if (ret)
+			return ret;
+
+		agile_cap = !!tb[QCA_WLAN_VENDOR_ATTR_SPECTRAL_SCAN_GET_AGILE_CAP];
+	}
+
+	/* Generic capability users retain the active-vdev requirement. */
+	ar = agile_cap ? ath12k_spectral_get_ar_by_id(wiphy, NULL) :
+		ath12k_spectral_get_ar(wiphy);
+	if (!ar)
+		return -EPERM;
+	if (agile_cap)
+		return ath12k_vendor_spectral_get_agile_cap(wiphy, ar);
+	if (!ar->spectral.enabled)
 		return -EPERM;
 
 	skb = cfg80211_vendor_cmd_alloc_reply_skb(wiphy, 768);
