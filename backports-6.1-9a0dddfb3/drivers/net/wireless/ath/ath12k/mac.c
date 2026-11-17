@@ -2203,15 +2203,24 @@ cleanup:
 	return ret;
 }
 
-int ath12k_mac_monitor_start(struct ath12k *ar)
+/* TX monitor follows the monitor vdev: stopped on chanctx unassign and
+ * re-applied from the stored user flags on assign, since mac80211 does not
+ * resend them on a monitor channel change.
+ */
+int ath12k_mac_monitor_start(struct ath12k *ar, struct ath12k_vif *ahvif)
 {
 	struct ath12k_mac_get_any_chanctx_conf_arg arg;
-	int ret, cleanup_ret;
+	int ret, cleanup_ret, replay_ret;
+	u32 flags;
 
 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
 
-	if (ar->monitor_started)
+	if (ar->monitor_started) {
+		ath12k_dbg(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "mac monitor already started, flags 0x%x not replayed\n",
+			   ahvif->dp_vif.monitor_flags);
 		return 0;
+	}
 
 	if (ar->is_tx_monitor_enabled_on_ssr &&
 	    ath12k_dp_tx_mon_feature_eval(ar->dp.dp))
@@ -2222,8 +2231,11 @@ int ath12k_mac_monitor_start(struct ath12k *ar)
 	ieee80211_iter_chan_contexts_atomic(ath12k_ar_to_hw(ar),
 					    ath12k_mac_get_any_chanctx_conf_iter,
 					    &arg);
-	if (!arg.chanctx_conf)
+	if (!arg.chanctx_conf) {
+		ath12k_dbg(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "mac monitor start skipped, no chanctx\n");
 		return 0;
+	}
 
 	ret = ath12k_mac_monitor_vdev_start(ar, ar->monitor_vdev_id,
 					    &arg.chanctx_conf->def);
@@ -2249,6 +2261,20 @@ int ath12k_mac_monitor_start(struct ath12k *ar)
 	ar->num_started_vdevs++;
 	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L0, "mac monitor started\n");
 
+	/* Replay the stored user flags */
+	flags = ahvif->dp_vif.monitor_flags;
+	if (flags & MONITOR_FLAG_CHANGED) {
+		replay_ret = ath12k_mac_op_set_monitor_flags(ath12k_ar_to_hw(ar),
+							     ath12k_ahvif_to_vif(ahvif),
+							     flags);
+		ath12k_dbg(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "mac monitor replay flags 0x%x ret %d\n",
+			   flags, replay_ret);
+	} else {
+		ath12k_dbg(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "mac monitor no user flags to replay (0x%x)\n", flags);
+	}
+
 	return 0;
 
 err_filter:
@@ -2261,10 +2287,9 @@ err_filter:
 	return ret;
 }
 
-static int ath12k_mac_monitor_stop(struct ath12k *ar, struct ath12k_vif *ahvif)
+static int ath12k_mac_monitor_stop(struct ath12k *ar)
 {
-	int ret;
-	u32 stop_tx_mon = MONITOR_FLAG_SKIP_TX | MONITOR_FLAG_CHANGED;
+	int ret, tx_ret = 0;
 
 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
 
@@ -2286,10 +2311,15 @@ static int ath12k_mac_monitor_stop(struct ath12k *ar, struct ath12k_vif *ahvif)
 	ret = ath12k_dp_mon_rx_update_filter(ar);
 	if (ath12k_dp_mon_rx_monitor_mode_reset_buffers(ar))
 		ath12k_warn(ar->ab, "failed to reset monitor buf ring buffers\n");
+
+	/* Keep the user flags; ath12k_mac_monitor_start() re-applies them */
 	ath12k_dp_tx_mon_set_tx_mon_teardown(ar);
-	ath12k_dp_mon_tx_set_monitor_flags(ar, stop_tx_mon, &ahvif->dp_vif.monitor_flags);
-	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
-			 "mac monitor stopped ret %d\n", ret);
+	if (ath12k_dp_tx_mon_feature_eval(ar->dp.dp))
+		tx_ret = ath12k_dp_mon_tx_monitor_start_stop(ar, false);
+
+	ath12k_dbg(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+		   "mac monitor stopped ret %d tx mon stop ret %d, user flags kept\n",
+		   ret, tx_ret);
 	return ret;
 }
 
@@ -27346,7 +27376,7 @@ ath12k_mac_assign_vif_chanctx_handle(struct ieee80211_hw *hw,
 	}
 
 	if (ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR) {
-		ret = ath12k_mac_monitor_start(ar);
+		ret = ath12k_mac_monitor_start(ar, ahvif);
 		if (ret) {
 			ath12k_mac_monitor_vdev_delete(arvif);
 			ath12k_mac_unassign_link_vif(arvif);
@@ -27492,7 +27522,7 @@ ath12k_mac_unassign_vif_chanctx_handle(struct ieee80211_hw *hw,
 		ath12k_dp_ext_mon_reset(&ar->dp);
 
 	if (ahvif->vdev_type == WMI_VDEV_TYPE_MONITOR) {
-		ret = ath12k_mac_monitor_stop(ar, ahvif);
+		ret = ath12k_mac_monitor_stop(ar);
 		if (ret)
 			return;
 
@@ -35988,33 +36018,47 @@ int ath12k_mac_op_set_monitor_flags(struct ieee80211_hw *hw,
 	ath12k_dbg(NULL, ATH12K_DBG_DP_MON_TX | ATH12K_DBG_DP_MON | ATH12K_DBG_MAC,
 		   "Monitor Flags update received 0x%X :\n", flags);
 
-	if (!(flags & MONITOR_FLAG_CHANGED)) {
-		ath12k_err(NULL, "Monitor Flags unchanged - updated rejected\n");
-		return ret;
-	}
-
 	ahvif = ath12k_vif_to_ahvif(vif);
 	if (!ahvif) {
 		ath12k_err(NULL, "Monitor Flags update : Invalid ath12k vif\n");
 		return ret;
 	}
 
+	if (!(flags & MONITOR_FLAG_CHANGED)) {
+		/* Interface stop: drop the flags so they are not re-applied */
+		if (!flags) {
+			ath12k_dbg(NULL, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+				   "Monitor flags 0x%x cleared on interface stop\n",
+				   ahvif->dp_vif.monitor_flags);
+			ahvif->dp_vif.monitor_flags = 0;
+			return 0;
+		}
+		ath12k_err(NULL, "Monitor Flags unchanged - updated rejected\n");
+		return ret;
+	}
+
 	ar = ahvif->deflink.ar;
 	current_flags = &ahvif->dp_vif.monitor_flags;
+	/* Applied now if started, else by ath12k_mac_monitor_start() */
+	*current_flags = flags;
 	if (!ar) {
 		/* Channel assignment assigns the ar to the vif. Likely, this flag set
 		 * is done at add interface command. Hence, ar isn't yet allocated.
 		 * Store the @flags, ath12k_mac_monitor_start/stop should utilize this
 		 * accordingly.
 		 */
-		*current_flags = flags;
-		ath12k_err(NULL,
-			   "Radio not found, Monitor flags stored & are dormant\n");
+		ath12k_dbg(NULL, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "Radio not found, Monitor flags 0x%x stored & are dormant\n",
+			   flags);
 		return 0;
 	}
 
-	if (!ar->monitor_started)
-		return ret;
+	if (!ar->monitor_started) {
+		ath12k_dbg(ar->ab, ATH12K_DBG_MAC | ATH12K_DBG_DP_MON_TX,
+			   "Monitor not started, flags 0x%x stored, to be applied on monitor start\n",
+			   flags);
+		return 0;
+	}
 
 	ret = ath12k_dp_mon_tx_set_monitor_flags(ar, flags, current_flags);
 	return ret;
