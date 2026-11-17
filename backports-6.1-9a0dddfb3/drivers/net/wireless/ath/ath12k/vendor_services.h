@@ -71,7 +71,7 @@ struct ath12k_vendor_soc_device_info {
 	struct list_head list;
 	u8 soc_id;
 	u8 num_radios;
-	struct ath12k_vendor_link_info link_info[3];
+	struct ath12k_vendor_link_info link_info[ATH12K_MAX_SOCS];
 };
 
 struct ath12k_generic_app_info {
