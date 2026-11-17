@@ -466,7 +466,8 @@ static void ath12k_dp_rx_enqueue_free(struct ath12k_dp *dp,
 			end = rx_desc->vaddr + DP_RX_BUFFER_SIZE;
 			ath12k_core_dmac_inv_range(rx_desc->vaddr, end);
 			IPA_SET_RX_BUF_SMMU_UNMAP(dp->ab, skb, false);
-			ath12k_dp_rx_buffer_unmap(dp, rx_desc);
+			ATH12K_DMA_UNMAP_SINGLE(dp->dev, rx_desc->paddr,
+						DP_RX_BUFFER_SIZE, DMA_FROM_DEVICE);
 
 			/* Save SKB to queue instead of freeing */
 			if (reuse) {
