@@ -524,9 +524,60 @@ void ath12k_umac_reset_completion(struct ath12k_base *ab)
 		return;
 
 	spin_lock_bh(&mlo_umac_reset->lock);
+	/* Timer is armed only for non-target-recovery resets */
+	if (!(mlo_umac_reset->umac_reset_info & ATH12K_IS_UMAC_RESET_TYPE_RECOVERY))
+		del_timer(&mlo_umac_reset->timeout_timer);
 	mlo_umac_reset->umac_reset_info = 0;
 	mlo_umac_reset->initiator_chip = 0;
 	spin_unlock_bh(&mlo_umac_reset->lock);
+}
+
+int ath12k_umac_reset_send_htt(struct ath12k_base *ab, int tx_event);
+
+/**
+ * ath12k_umac_reset_send_abort - Ask FW to abort an ongoing UMAC reset
+ * @ab: Pointer to ath12k_base structure
+ *
+ * FW may be busy-looping in UMAC reset and unable to process WMI commands.
+ * The abort value in shared memory breaks that loop.
+ */
+void ath12k_umac_reset_send_abort(struct ath12k_base *ab)
+{
+	if (!ab->hw_params->support_umac_reset ||
+	    !ab->dp_umac_reset.shmem_vaddr_aligned)
+		return;
+
+	if (ath12k_umac_reset_send_htt(ab, ATH12K_UMAC_RESET_TX_CMD_ABORT_RESET))
+		ath12k_warn(ab, "Failed to send UMAC reset abort\n");
+}
+EXPORT_SYMBOL(ath12k_umac_reset_send_abort);
+
+void ath12k_umac_reset_timeout_handler(struct timer_list *t)
+{
+	struct ath12k_mlo_dp_umac_reset *mlo_umac_reset =
+		from_timer(mlo_umac_reset, t, timeout_timer);
+	struct ath12k_hw_group *ag = mlo_umac_reset->ag;
+	struct ath12k_base *partner_ab;
+	u8 initiator;
+	bool in_progress;
+	int i;
+
+	spin_lock_bh(&mlo_umac_reset->lock);
+	in_progress = mlo_umac_reset->umac_reset_info & ATH12K_IS_UMAC_RESET_IN_PROGRESS;
+	initiator = mlo_umac_reset->initiator_chip;
+	spin_unlock_bh(&mlo_umac_reset->lock);
+
+	if (!in_progress)
+		return;
+
+	ath12k_err(ag->ab[initiator], "Aborting UMAC reset, as it did not complete within %d ms (initiator chip %u)\n",
+		   ATH12K_UMAC_RESET_TIMEOUT_MS, initiator);
+
+	/* Ask firmware to abort the UMAC reset */
+	for (i = 0; i < ag->num_devices; i++) {
+		partner_ab = ag->ab[i];
+		ath12k_umac_reset_send_abort(partner_ab);
+	}
 }
 
 int ath12k_umac_reset_send_htt(struct ath12k_base *ab, int tx_event)
@@ -575,6 +626,10 @@ int ath12k_umac_reset_send_htt(struct ath12k_base *ab, int tx_event)
 		/* Transition back to IDLE state */
 		next_state = ATH12K_UMAC_RESET_STATE_IDLE;
 		ath12k_umac_reset_state_transition(ab, next_state);
+		break;
+	case ATH12K_UMAC_RESET_TX_CMD_ABORT_RESET:
+		/* Not a bit flag: whole word is set to the abort value */
+		shmem_vaddr_aligned->h2t_msg = ATH12K_HTT_UMAC_RESET_MSG_SHMEM_ABORT_RST;
 		break;
 	default:
 		ath12k_warn(ab, "Invalid tx_event: %d\n", tx_event);
@@ -701,7 +756,7 @@ int ath12k_umac_reset_initiate_recovery(struct ath12k_base *ab,
 	/* Check current state before initiating recovery */
 	current_state = ath12k_umac_reset_get_state(ab);
 	if (current_state != ATH12K_UMAC_RESET_STATE_IDLE) {
-		ath12k_warn(ab, "Cannot initiate recovery from state %s, expected INIT\n",
+		ath12k_warn(ab, "Cannot initiate recovery from state %s, expected IDLE\n",
 			    ath12k_umac_reset_state_to_str(current_state));
 		return -EINVAL;
 	}
@@ -746,7 +801,20 @@ int ath12k_umac_reset_initiate_recovery(struct ath12k_base *ab,
 			spin_unlock_bh(&mlo_umac_reset->lock);
 			return -EINVAL;
 		}
+
+		/* Clear any stale h2t_msg (e.g. a previous abort) so FW does not
+		 * see it as an abort for this new reset sequence.
+		 */
+		if (partner_ab->dp_umac_reset.shmem_vaddr_aligned)
+			partner_ab->dp_umac_reset.shmem_vaddr_aligned->h2t_msg = 0;
 	}
+
+	/* Start timeout timer for the whole UMAC reset sequence. Target recovery
+	 * has its own timeout logic, so skip it there.
+	 */
+	if (!target_recovery)
+		mod_timer(&mlo_umac_reset->timeout_timer,
+			  jiffies + msecs_to_jiffies(ATH12K_UMAC_RESET_TIMEOUT_MS));
 
 	spin_unlock_bh(&mlo_umac_reset->lock);
 
@@ -1430,6 +1498,10 @@ static void ath12k_umac_reset_clear_task_queue(struct ath12k_hw_group *ag)
 static void ath12k_umac_reset_restore_irqs(struct ath12k_base *ab,
 					   enum ath12k_umac_reset_state state)
 {
+#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
+	struct ath12k_hw_group *ag = ab->ag;
+	bool umac_ab = ag->cumac_enabled ? ab->is_cumac_chip : true;
+#endif
 	/* IRQs are disabled during PRE_RESET phase */
 	if (state >= ATH12K_UMAC_RESET_STATE_PRE_RESET_START &&
 	    state < ATH12K_UMAC_RESET_STATE_POST_RESET_COMPLETE) {
@@ -1438,7 +1510,7 @@ static void ath12k_umac_reset_restore_irqs(struct ath12k_base *ab,
 
 		ath12k_hif_irq_enable(ab);
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
-		if (test_bit(ATH12K_FLAG_PPE_DS_ENABLED, &ab->dev_flags)) {
+		if (umac_ab && test_bit(ATH12K_FLAG_PPE_DS_ENABLED, &ab->dev_flags)) {
 			ab->dp->ppe.ppe_ops->ath12k_ppeds_start(ab);
 			ab->dp->ppe.ppe_ops->ath12k_ppeds_interrupt_start(ab);
 		}
@@ -1461,6 +1533,7 @@ static void ath12k_umac_reset_cleanup_from_state(struct ath12k_base *ab,
 	struct ath12k_hw_group *ag = ab->ag;
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	struct dp_ppe_ds_idxs idx;
+	bool umac_ab = ag->cumac_enabled ? ab->is_cumac_chip : true;
 #endif
 
 	ath12k_dbg(ab, ATH12K_DBG_DP_UMAC_RESET,
@@ -1482,9 +1555,9 @@ static void ath12k_umac_reset_cleanup_from_state(struct ath12k_base *ab,
 		 * the state machine at the DS module
 		 */
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
-		if (test_bit(ATH12K_FLAG_PPE_DS_ENABLED, &ab->dev_flags) ||
+		if (umac_ab && (test_bit(ATH12K_FLAG_PPE_DS_ENABLED, &ab->dev_flags) ||
 		    (ab->dp->ppe.ppe_ops &&
-		     (ab->dp->ppe.ppe_ops->ath12k_ppeds_register_soc)))
+		     (ab->dp->ppe.ppe_ops->ath12k_ppeds_register_soc))))
 			ab->dp->ppe.ppe_ops->ath12k_ppeds_register_soc(ab->dp, &idx);
 #endif
 		ath12k_umac_reset_restore_irqs(ab, state);
