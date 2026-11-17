@@ -4080,8 +4080,7 @@ static void ath12k_core_post_reconfigure_recovery(struct ath12k_base *ab)
 			break;
 		case ATH12K_HW_STATE_OFF:
 			ath12k_warn(ab,
-				    "cannot restart hw %d that hasn't been started\n",
-				    i);
+				    "restarting hw %d that hasn't been started\n", i);
 			break;
 		case ATH12K_HW_STATE_RESTARTING:
 			break;
@@ -4159,6 +4158,115 @@ int ath12k_core_radio_start(struct ath12k_hw *ah)
 	return ret;
 }
 
+void ath12k_core_per_hw_clear_recovery_flags(struct ath12k_hw *ah)
+{
+	struct ath12k *ar;
+	struct ath12k_base *ab;
+	int i, recovery_count;
+
+	for_each_ar(ah, ar, i) {
+		ab = ar->ab;
+		/*Already cleared*/
+		if (ab->is_reset == false)
+			continue;
+
+		if (ar->ab->hw_params->current_cc_support &&
+		    ar->alpha2[0] != 0 && ar->alpha2[1] != 0) {
+			struct wmi_set_current_country_arg arg = {};
+
+			memcpy(&arg.alpha2, ar->alpha2, 2);
+			ath12k_wmi_send_set_current_country_cmd(ar, &arg);
+		}
+
+		if (ar->mgmt_tx_retry_limit)
+			ath12k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_MGMT_RETRY_LIMIT,
+						  ar->mgmt_tx_retry_limit,
+						  ar->pdev->pdev_id);
+
+		recovery_count = atomic_inc_return(&ab->recovery_count);
+
+		ath12k_dbg(ab, ATH12K_DBG_BOOT, "recovery count %d\n", recovery_count);
+
+		if (recovery_count == ab->num_radios) {
+			ath12k_reconfig_qos_profiles(ab);
+			atomic_dec(&ab->reset_count);
+			complete(&ab->reset_complete);
+			ab->is_reset = false;
+			atomic_set(&ab->fail_cont_count, 0);
+			clear_bit(ATH12K_FLAG_RECOVERY, &ar->ab->dev_flags);
+			clear_bit(ATH12K_FLAG_RECOVERY_Q6_BCR, &ar->ab->dev_flags);
+			ab->umcmn_fatal_received = false;
+
+			spin_lock_bh(&ar->ab->base_lock);
+			ar->ab->stats.last_recovery_time =
+				jiffies_to_msecs(jiffies - ar->ab->recovery_start_time);
+			spin_unlock_bh(&ar->ab->base_lock);
+			ath12k_dbg(ab, ATH12K_DBG_BOOT, "reset success\n");
+		}
+
+		/* Re-apply RTT responder role after FW recovery */
+		ath12k_rtt_reconfig_responder_role(ar);
+		/* Re-apply RTT initiator role after FW recovery */
+		ath12k_rtt_reconfig_initiator_role(ar);
+
+#ifdef CPTCFG_QCN_EXTN
+		/* Re-config extn parameters after recovery */
+		ath12k_extn_reconfig_extn_params(ar);
+#endif
+
+		/* GreenAP: FW comes up with no GreenAP state after SSR. The host
+		 * ap_ps_state may be stale ON (never reset during halt), which
+		 * causes the ap_ps_state == state guard in recalc to skip the WMI
+		 * send. Reset it to OFF first so recalc re-evaluates from scratch
+		 * and re-programs FW to match the restored host configuration.
+		 */
+		if (ar->ap_ps_enabled) {
+			ar->ap_ps_state = ATH12K_AP_PS_STATE_OFF;
+			ath12k_mac_ap_ps_recalc(ar);
+		}
+
+		if (ar->commitatf) {
+			if (ath12k_wmi_pdev_set_param(ar,
+						      WMI_PDEV_PARAM_ATF_DYNAMIC_ENABLE,
+						      ar->commitatf,
+						      ar->pdev->pdev_id)) {
+				ath12k_warn(ar->ab, "ATF: failed to enable ATF\n");
+			} else {
+				ar->commitatf = false;
+			}
+		}
+
+		if (ar->atf_strict_scheduling) {
+			if (ath12k_wmi_pdev_set_param(ar, WMI_PDEV_PARAM_ATF_STRICT_SCH,
+						      ar->atf_strict_scheduling,
+						      ar->pdev->pdev_id)) {
+				ath12k_warn(ar->ab, "ATF: failed to enable strict scheduling\n");
+			} else {
+				ar->atf_strict_scheduling = false;
+			}
+		}
+
+		/* Send vendor event to notify userspace about fw recovery completion */
+#ifdef CPTCFG_QCN_EXTN
+		ath12k_vendor_send_radio_event(ar,
+				QCA_NL80211_VENDOR_FW_RECOVERY_EVENT_RECOVERY_DONE);
+#endif
+	}
+}
+
+void ath12k_core_per_grp_clear_recovery_flags(struct ath12k_base *ab)
+{
+	struct ath12k_hw_group *ag = ab->ag;
+
+	clear_bit(ATH12K_GROUP_FLAG_RECOVERY, &ag->flags);
+	atomic_set(&ag->accept_cmd, 1);
+
+	/* Send WMI_FW_HANG_CMD to FW after target has started. This is to
+	 * update the target's SSR recovery mode after it has recovered.
+	 */
+	ath12k_core_send_fw_hang_cmd(ab, ab->fw_recovery_support);
+}
+
 static void ath12k_core_restart(struct work_struct *work)
 {
 	struct ath12k_base *ab = container_of(work, struct ath12k_base, restart_work);
@@ -4212,14 +4320,33 @@ static void ath12k_core_restart(struct work_struct *work)
 			goto exit_restart;
 
 		if (ag->recovery_mode != ATH12K_MLO_RECOVERY_MODE0) {
+			ag->num_hw_in_recovery++;
 			queue_work(ab->workqueue_aux, &ab->recovery_work);
 			goto exit_restart;
 		}
 
 		for (i = 0; i < ag->num_hw; i++) {
 			ah = ath12k_ag_to_ah(ag, i);
-			ieee80211_restart_hw(ah->hw);
+			switch (ah->state) {
+			case ATH12K_HW_STATE_RESTARTING:
+				ag->num_hw_in_recovery++;
+				ieee80211_restart_hw(ah->hw);
+				break;
+			case ATH12K_HW_STATE_OFF:
+				wiphy_lock(ah->hw->wiphy);
+				ath12k_core_per_hw_clear_recovery_flags(ah);
+				wiphy_unlock(ah->hw->wiphy);
+				break;
+			default:
+				ath12k_hw_warn(ah, "Unexpected device state: %d\n",
+					       ah->state);
+				break;
+			}
 		}
+
+		if (ag->num_hw_in_recovery == 0)
+			ath12k_core_per_grp_clear_recovery_flags(ab);
+
 	}
 
 exit_restart:
