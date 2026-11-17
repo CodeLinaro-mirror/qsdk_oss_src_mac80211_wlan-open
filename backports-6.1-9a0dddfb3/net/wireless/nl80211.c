@@ -22350,12 +22350,15 @@ static int nl80211_pre_doit(const struct genl_split_ops *ops,
 		info->user_ptr[0] = rdev;
 	}
 
+	if (rdev && !(internal_flags & NL80211_FLAG_NO_WIPHY_MTX))
+		wiphy_lock(&rdev->wiphy);
+
 	if (internal_flags & NL80211_FLAG_MLO_VALID_LINK_ID) {
 		struct nlattr *link_id = info->attrs[NL80211_ATTR_MLO_LINK_ID];
 
 		if (!wdev) {
 			err = -EINVAL;
-			goto out_unlock;
+			goto out_unlock_wiphy;
 		}
 
 		/* MLO -> require valid link ID */
@@ -22363,13 +22366,13 @@ static int nl80211_pre_doit(const struct genl_split_ops *ops,
 		    (!link_id ||
 		     !(wdev->valid_links & BIT(nla_get_u8(link_id))))) {
 			err = -EINVAL;
-			goto out_unlock;
+			goto out_unlock_wiphy;
 		}
 
 		/* non-MLO -> no link ID attribute accepted */
 		if (!wdev->valid_links && link_id) {
 			err = -EINVAL;
-			goto out_unlock;
+			goto out_unlock_wiphy;
 		}
 	}
 
@@ -22377,19 +22380,21 @@ static int nl80211_pre_doit(const struct genl_split_ops *ops,
 		if (info->attrs[NL80211_ATTR_MLO_LINK_ID] ||
 		    (wdev && wdev->valid_links)) {
 			err = -EINVAL;
-			goto out_unlock;
+			goto out_unlock_wiphy;
 		}
 	}
 
-	if (rdev && !(internal_flags & NL80211_FLAG_NO_WIPHY_MTX)) {
-		wiphy_lock(&rdev->wiphy);
+	if (rdev && !(internal_flags & NL80211_FLAG_NO_WIPHY_MTX))
 		/* we keep the mutex locked until post_doit */
 		__release(&rdev->wiphy.mtx);
-	}
+
 	if (!(internal_flags & NL80211_FLAG_NEED_RTNL))
 		rtnl_unlock();
 
 	return 0;
+out_unlock_wiphy:
+	if (rdev && !(internal_flags & NL80211_FLAG_NO_WIPHY_MTX))
+		wiphy_unlock(&rdev->wiphy);
 out_unlock:
 	rtnl_unlock();
 	dev_put(dev);
