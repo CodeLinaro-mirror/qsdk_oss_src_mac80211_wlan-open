@@ -17395,6 +17395,11 @@ void ath12k_mac_op_link_going_down(struct ieee80211_hw *hw,
 	lockdep_assert_wiphy(hw->wiphy);
 
 	/*
+	 * Flush the queued mgmt frames (e.g. the broadcast deauth sent by
+	 * hostapd just before stopping the AP) while the link and its vdev
+	 * are still valid. Otherwise the tx work runs only after the link is
+	 * torn down and drops the frames with an invalid linkid.
+	 *
 	 * If entire netdev is going down, set flag for all links
 	 * Otherwise, set flag only for the specific link
 	 */
@@ -17404,6 +17409,8 @@ void ath12k_mac_op_link_going_down(struct ieee80211_hw *hw,
 			arvif = wiphy_dereference(hw->wiphy, ahvif->link[link_id]);
 			if (arvif && arvif->is_created) {
 				ab = arvif->ar->ab;
+				wiphy_work_flush(hw->wiphy,
+						 &arvif->ar->wmi_mgmt_tx_work);
 				arvif->peer_del_all_enable = true;
 				ath12k_dbg_level(ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
 						 "peer_del_all_enable set vdev %d link_id %d\n",
@@ -17431,6 +17438,8 @@ void ath12k_mac_op_link_going_down(struct ieee80211_hw *hw,
 		return;
 
 	ab = arvif->ar->ab;
+
+	wiphy_work_flush(hw->wiphy, &arvif->ar->wmi_mgmt_tx_work);
 
 	/* Set the flag to enable peer_del_all optimization for this specific link */
 	arvif->peer_del_all_enable = true;
