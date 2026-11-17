@@ -4606,10 +4606,12 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 	struct cfg80211_scan_request *scan_req;
 	struct ieee80211_channel *chan;
 	struct ieee80211_roc_work *roc;
-	int i, chan_hw_idx, req_hw_idx;
+	int i, j, chan_hw_idx, req_hw_idx;
+	struct ieee80211_parallel_scan_ctx *ctx;
 	bool ret = false;
 
-	if (!list_empty(&local->roc_list) || local->scanning)
+	if (!list_empty(&local->roc_list) || local->scanning ||
+	    local->parallel_scan_ctx_bitmap)
 		ret = true;
 
 	if (wiphy->n_radio < 2)
@@ -4620,6 +4622,9 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 	 */
 	if (!ret)
 		return ret;
+
+	if (!chandef || !chandef->chan)
+		return true;
 
 	req_hw_idx = cfg80211_get_hw_idx_by_chan(wiphy, chandef->chan);
 	if (req_hw_idx == -1)
@@ -4654,7 +4659,24 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 			}
 		}
 		rcu_read_unlock();
-		return false;
+	}
+
+	/* The bitmap identifies contexts, not hardware radios. */
+	for (i = 0; i < ARRAY_SIZE(local->parallel_scan_ctx); i++) {
+		if (!(local->parallel_scan_ctx_bitmap & BIT(i)))
+			continue;
+		ctx = local->parallel_scan_ctx[i];
+		if (!ctx || !ctx->req || ctx->req->wiphy != wiphy)
+			return true;
+		if (ctx->sdata &&
+		    ctx->sdata->vif.type == NL80211_IFTYPE_STATION)
+			continue;
+		for (j = 0; j < ctx->req->n_channels; j++) {
+			chan_hw_idx = cfg80211_get_hw_idx_by_chan(wiphy,
+								  ctx->req->channels[j]);
+			if (chan_hw_idx < 0 || chan_hw_idx == req_hw_idx)
+				return true;
+		}
 	}
 
 	if (!list_empty(&local->roc_list)) {
