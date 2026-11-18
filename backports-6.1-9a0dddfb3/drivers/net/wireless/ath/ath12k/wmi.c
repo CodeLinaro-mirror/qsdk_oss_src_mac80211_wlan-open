@@ -18481,15 +18481,15 @@ int wmi_print_ctrl_path_blanking_stats_tlv(struct ath12k_base *ab, u16 len,
 	int i;
 
 	for (i = 0; i < ab->num_radios; i++) {
-		struct ath12k_pdev *pdev = rcu_dereference(ab->pdevs_active[i]);
+		struct ath12k_pdev *pdev = &ab->pdevs[i];
 
-		if (pdev && pdev->ar) {
+		if (pdev->ar && ath12k_scan_radio_blanking_supported(pdev)) {
 			ar = pdev->ar;
 			break;
 		}
 	}
 	if (!ar) {
-		ath12k_warn(ab, "Failed to get ar for wmi ctrl blanking stats\n");
+		ath12k_warn(ab, "Failed to get scan radio with blanking support for wmi ctrl stats\n");
 		return -EINVAL;
 	}
 
@@ -22916,6 +22916,9 @@ ath12k_wmi_send_wmi_ctrl_stats_cmd(struct ath12k *ar,
 		stats_id = (1 << arg->stats_id);
 		break;
 	case WMI_REQ_CTRL_PATH_BLANKING_STAT:
+		if (!ath12k_scan_radio_blanking_supported(ar->pdev))
+			return -EOPNOTSUPP;
+
 		stats_id = (1 << arg->stats_id);
 		break;
 		/* Add case for newly wmi ctrl path stats here */
