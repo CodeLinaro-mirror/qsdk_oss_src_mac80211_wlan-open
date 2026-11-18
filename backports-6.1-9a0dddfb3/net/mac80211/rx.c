@@ -2879,12 +2879,9 @@ __ieee80211_data_to_8023(struct ieee80211_rx_data *rx, bool *port_control)
 	int ret;
 
 	*port_control = false;
-	if (ieee80211_has_a4(hdr->frame_control)) {
-		if (sdata->vif.type == NL80211_IFTYPE_AP_VLAN && !sdata->u.vlan.sta)
-			return RX_DROP_U_UNEXPECTED_VLAN_4ADDR;
-		else if (sdata->vif.type == NL80211_IFTYPE_AP)
-			check_port_control = true;
-	}
+	if (ieee80211_has_a4(hdr->frame_control) &&
+	    sdata->vif.type == NL80211_IFTYPE_AP_VLAN && !sdata->u.vlan.sta)
+		return RX_DROP_U_UNEXPECTED_VLAN_4ADDR;
 
 	if (sdata->vif.type == NL80211_IFTYPE_STATION &&
 	    !!sdata->u.mgd.use_4addr != !!ieee80211_has_a4(hdr->frame_control)) {
@@ -3722,16 +3719,6 @@ ieee80211_rx_h_data(struct ieee80211_rx_data *rx)
 	if (unlikely(!ieee80211_is_data_present(hdr->frame_control)))
 		return RX_DROP_MONITOR;
 
-	res = __ieee80211_data_to_8023(rx, &port_control);
-	if (unlikely(res != RX_CONTINUE)) {
-		if (!tid_stats_disable)
-			ieee80211_rx_drop_stats_reason(sdata,
-						       rx->skb->len,
-						       status->tid,
-						       RX_DROP_INVALID_8023);
-		return res;
-	}
-
 	/*
 	 * Send unexpected-4addr-frame event to hostapd. For older versions,
 	 * also drop the frame to cooked monitor interfaces.
@@ -3749,8 +3736,17 @@ ieee80211_rx_h_data(struct ieee80211_rx_data *rx)
 					WARN_ON_ONCE(1);
 			}
 		}
-		if (!port_control)
-			return RX_DROP_MONITOR;
+		return RX_DROP_MONITOR;
+	}
+
+	res = __ieee80211_data_to_8023(rx, &port_control);
+	if (unlikely(res != RX_CONTINUE)) {
+		if (!tid_stats_disable)
+			ieee80211_rx_drop_stats_reason(sdata,
+						       rx->skb->len,
+						       status->tid,
+						       RX_DROP_INVALID_8023);
+		return res;
 	}
 
 	res = ieee80211_rx_mesh_data(rx->sdata, rx->sta, rx->skb);
