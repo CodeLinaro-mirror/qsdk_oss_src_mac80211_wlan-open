@@ -1381,7 +1381,11 @@ ath12k_wifi8_dp_tx_stream_get_rate_stats(struct ath12k_dp_hw_group *dp_hw_grp,
 		tx->avg_throughput = (u32)div64_u64(total_egress_bytes * 8,
 						    (u64)num_windows * win_ms);
 
-	/* TODO: per (PER) - not populated from stream; PER formula TBD. */
+	if (total_egress_pkts)
+		tx->per = (u32)div64_u64(total_retransmissions * 100,
+					 total_egress_pkts);
+	else
+		tx->per = 0;
 
 	/* Override 8-bin normalized MCS histogram */
 	if (mcs_bins_out) {
