@@ -1163,6 +1163,14 @@ ath12k_wifi8_hal_rx_desc_get_dot11_hdr_qcn9625(struct hal_rx_desc *desc,
 	hdr->seq_ctrl = desc->u.qcn9625_compact.mpdu_start.seq_ctrl;
 }
 
+static
+void ath12k_wifi8_hal_extract_pn_qcn9625(struct hal_rx_desc *rx_desc, u32 *pn)
+{
+	pn[0] = le32_to_cpu(rx_desc->u.qcn9625_compact.mpdu_start.pn[0]);
+	pn[1] = le32_to_cpu(rx_desc->u.qcn9625_compact.mpdu_start.pn[1]);
+	pn[2] = le32_to_cpu(rx_desc->u.qcn9625_compact.mpdu_start.pn[2]);
+}
+
 void ath12k_wifi8_hal_extract_rx_desc_data_qcn9625(struct hal_rx_desc_data *rx_desc_data,
 						   struct hal_rx_desc *rx_desc,
 						   struct hal_rx_desc *ldesc)
@@ -1706,6 +1714,7 @@ const struct hal_ops hal_qcn9625_ops = {
 	.create_srng_config = ath12k_wifi8_hal_srng_create_config_qcn9625,
 	.rx_desc_set_msdu_len = ath12k_wifi8_hal_rxdesc_set_msdu_len_qcn9625,
 	.rx_desc_get_dot11_hdr = ath12k_wifi8_hal_rx_desc_get_dot11_hdr_qcn9625,
+	.extract_pn = ath12k_wifi8_hal_extract_pn_qcn9625,
 	.rx_desc_get_mpdu_frame_ctl =
 		ath12k_wifi8_hal_rxdesc_get_mpdu_frame_ctrl_qcn9625,
 	.rx_desc_get_crypto_header =
