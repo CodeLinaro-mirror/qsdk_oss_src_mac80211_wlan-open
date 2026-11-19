@@ -4076,6 +4076,7 @@ void ieee80211_dfs_cac_cancel(struct ieee80211_local *local,
 
 			hrtimer_cancel(&curr_ctx->dfs_cac_timer);
 			wiphy_work_cancel(wiphy, &curr_ctx->dfs_cac_timer_work);
+			ieee80211_dfs_cac_clear_state(curr_ctx);
 
 			/*
 			 * Release monitor VAP first to avoid
