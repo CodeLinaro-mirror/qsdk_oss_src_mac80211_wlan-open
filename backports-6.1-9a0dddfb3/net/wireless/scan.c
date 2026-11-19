@@ -2632,6 +2632,12 @@ cfg80211_inform_single_bss_data(struct wiphy *wiphy,
 		 */
 		if (cfg80211_add_nontrans_list(data->source_bss, &res->pub)) {
 			if (__cfg80211_unlink_bss(rdev, res)) {
+				/* __cfg80211_unlink_bss() drops the in-tree
+				 * reference internally. Drop the caller reference
+				 * acquired from __cfg80211_bss_update() so both
+				 * references are released and the object is freed.
+				 */
+				bss_ref_put(rdev, res);
 				rdev->bss_generation++;
 				res = NULL;
 			}
