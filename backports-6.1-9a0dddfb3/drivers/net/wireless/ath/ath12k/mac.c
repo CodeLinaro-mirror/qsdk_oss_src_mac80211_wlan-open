@@ -23063,6 +23063,32 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 		}
 		if (link_conf)
 			txpower = link_conf->txpower;
+
+		/* Restrict 6 GHz high-band VAP creation for RDP525
+		 * based on FW-advertised capabilities.
+		 * Only applies to board ID 0x6008 (6 GHz split mac).
+		 */
+		if (ab->qmi.target.board_id == ATH12K_BOARD_ID_RDP525_6GH) {
+			if (ar->freq_range.start_freq &&
+			    ar->freq_range.end_freq) {
+				u32 fw_min, fw_max;
+
+				fw_min = KHZ_TO_MHZ(ar->freq_range.start_freq);
+				fw_max = KHZ_TO_MHZ(ar->freq_range.end_freq);
+
+				/* If radio's FW range starts above HW limit,
+				 * it's a high-band-only radio not supported yet.
+				 */
+				if (fw_min > ATH12K_MAX_6G_LOW_BAND_FREQ) {
+					ath12k_warn(ab,
+						    "Rejecting VAP: board=0x%x radio high-band [%u-%u] MHz > HW_limit %u MHz (not currently supported)\n",
+						    ab->qmi.target.board_id,
+						    fw_min, fw_max,
+						    ATH12K_MAX_6G_LOW_BAND_FREQ);
+					return -EINVAL;
+				}
+			}
+		}
 	} else if (is_bridge_vdev) {
 		if (ath12k_hw_group_recovery_in_progress(ab->ag)) {
 			memcpy(link_addr, arvif->bssid, ETH_ALEN);
@@ -25497,6 +25523,7 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 		}
 
 		arg.freq = chandef->chan->center_freq;
+
 		/*
 		 * Use per-link center frequencies when the STA vdev operates at
 		 * a narrower width than the shared channel context.
