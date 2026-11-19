@@ -50,7 +50,7 @@ struct ath12k_umac_reset_task {
 	int bound_cpu_id;
 };
 
-#define ATH12K_UMAC_RESET_TIMEOUT_MS	500
+#define ATH12K_UMAC_RESET_TIMEOUT_MS	1500
 
 /* Macro to indicate task is not bound to any specific CPU */
 #define ATH12K_UMAC_RESET_CPU_UNBOUND -1
