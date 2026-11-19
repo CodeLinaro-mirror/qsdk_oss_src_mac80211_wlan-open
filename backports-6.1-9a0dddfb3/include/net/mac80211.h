@@ -3069,6 +3069,7 @@ struct ieee80211_link_sta {
 #ifdef CPTCFG_QCN_EXTN
 	bool qcn_node;
 	bool vht_mcs10_11_supp;
+	u16 qcn_board_id;
 	u16 he_mcs_12_13_peer_cap;
 	bool he_mcs_12_13_peer_cap_valid;
 #endif /* CPTCFG_QCN_EXTN */
