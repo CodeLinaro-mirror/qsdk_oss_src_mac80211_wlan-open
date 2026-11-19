@@ -219,6 +219,13 @@ void ath12k_wifi8_dp_extract_rx_spd_data(struct ath12k_hal *hal,
 	hal->hal_ops->extract_rx_spd_data(rx_info, rx_desc);
 }
 
+static inline void ath12k_wifi8_extract_pn(struct ath12k_dp *dp,
+					   struct hal_rx_desc *rx_desc,
+					   u32 *pn)
+{
+	dp->hal->hal_ops->extract_pn(rx_desc, pn);
+}
+
 static inline
 void ath12k_wifi8_dp_extract_rx_desc_data(struct ath12k_dp *dp,
 					  struct hal_rx_desc_data *rx_desc_data,
