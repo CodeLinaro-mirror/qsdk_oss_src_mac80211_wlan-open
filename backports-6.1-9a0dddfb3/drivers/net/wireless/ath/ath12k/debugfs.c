@@ -4405,8 +4405,15 @@ int ath12k_update_dscp_tid_pdev(struct ath12k *ar, u8 id)
 	u8 dscp_low, dscp_high;
 	u8 dscp;
 	u8 tid, i;
+	u8 local_map[DSCP_TID_MAP_TBL_ENTRY_SIZE];
 
 	qos_map = ar->qos_map;
+	/* Initialise every entry to ATH12K_DSCP_TID_INVALID (0xFF) so that
+	 * the HAL only programs the entries explicitly set by the UP-range
+	 * and exception rules, leaving unset DSCP entries unchanged in
+	 * hardware.
+	 */
+	memset(local_map, ATH12K_DSCP_TID_INVALID, sizeof(local_map));
 
 	for (i = 0; i < ATH12K_MAX_TID_VALUE; i++) {
 		dscp_low = qos_map->up[i].low;
@@ -4419,8 +4426,10 @@ int ath12k_update_dscp_tid_pdev(struct ath12k *ar, u8 id)
 		if (dscp_low == 0xFF || dscp_high == 0xFF)
 			continue;
 
-		for (dscp = dscp_low; dscp <= dscp_high; dscp++)
-			ath12k_hal_tx_update_dscp_tid_map(ar->ab, id, dscp, tid);
+		for (dscp = dscp_low; dscp <= dscp_high; dscp++) {
+			if (dscp < DSCP_TID_MAP_TBL_ENTRY_SIZE)
+				local_map[dscp] = tid;
+		}
 	}
 
 	if (qos_map->num_des > 0) {
@@ -4432,9 +4441,12 @@ int ath12k_update_dscp_tid_pdev(struct ath12k *ar, u8 id)
 					 "dscp:%d, tid:%d, id:%d\n", dscp, tid, id);
 			if (dscp == 0xFF)
 				continue;
-			ath12k_hal_tx_update_dscp_tid_map(ar->ab, id, dscp, tid);
+			if (dscp < DSCP_TID_MAP_TBL_ENTRY_SIZE)
+				local_map[dscp] = tid;
 		}
 	}
+	ath12k_hal_tx_update_dscp_tid_map(ar->ab, local_map, id);
+
 	return 0;
 }
 

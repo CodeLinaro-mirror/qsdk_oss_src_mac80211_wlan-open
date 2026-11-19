@@ -27,6 +27,7 @@ int ath12k_wifi8_umcmn_timer_config(struct ath12k_base *ab);
 void ath12k_wifi8_umcmn_timer_enable(struct ath12k_base *ab);
 void ath12k_wifi8_umcmn_timer_free(struct ath12k_base *ab);
 
+int ath12k_halt_tcl(struct ath12k_base *ab, u32 is_halt);
 #define ATH12K_UMCMN_TIMER_INTERVAL_MS 100
 #define ATH12K_TQM_TP_TIMER_INTERVAL_MS 10
 
