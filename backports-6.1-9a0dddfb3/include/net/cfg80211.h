@@ -6431,7 +6431,7 @@ struct cfg80211_ops {
 				unsigned int link_id);
 	int	(*get_tx_power)(struct wiphy *wiphy, struct wireless_dev *wdev,
 				int radio_idx, unsigned int link_id, int *dbm);
-	int     (*set_antenna_gain)(struct wiphy *wiphy, int dbi);
+	int     (*set_antenna_gain)(struct wiphy *wiphy, int dbi, int radio_idx);
 	void	(*rfkill_poll)(struct wiphy *wiphy);
 
 #ifdef CPTCFG_NL80211_TESTMODE
@@ -7229,6 +7229,8 @@ struct cfg80211_bg_radar {
  * @rts_threshold: RTS threshold (dot11RTSThreshold);
  *	-1 (default) = RTS/CTS disabled
  * @user_pwr_lvl: user tx power limit (dBm) for this radio.
+ * @antenna_gain: user antenna gain (dBi) pending application to this radio;
+ *	-1 (default) = not set
  * @bgcac_cac_ms: test-only per-radio background CAC timeout override in ms;
  *	0 means use regulatory default behavior
  * @bootup_cac_feature: Bootup CAC feature support;
@@ -7237,6 +7239,7 @@ struct cfg80211_bg_radar {
 struct wiphy_radio_cfg {
 	u32 rts_threshold;
 	int user_pwr_lvl;
+	int antenna_gain;
 #ifdef CPTCFG_QCA_LAB_TEST_FEATURES
 	u32 bgcac_cac_ms;
 #endif

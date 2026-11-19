@@ -4346,17 +4346,26 @@ static int ieee80211_get_tx_power(struct wiphy *wiphy,
 	return 0;
 }
 
-static int ieee80211_set_antenna_gain(struct wiphy *wiphy, int dbi)
+static int ieee80211_set_antenna_gain(struct wiphy *wiphy, int dbi, int radio_idx)
 {
 	struct ieee80211_local *local = wiphy_priv(wiphy);
+	int n_radio = wiphy->n_radio ? wiphy->n_radio : 1;
 
 	if (dbi < 0)
 		return -EINVAL;
 
-	local->user_antenna_gain = dbi;
-	ieee80211_hw_config(local, -1, 0);
+	/* Unspecified radio index defaults to the (always valid) radio 0. */
+	if (radio_idx < 0)
+		radio_idx = 0;
 
-	return 0;
+	if (radio_idx >= n_radio)
+		return -EINVAL;
+
+	local->user_antenna_gain = dbi;
+	wiphy->radio_cfg[radio_idx].antenna_gain = dbi;
+
+	return ieee80211_hw_config(local, radio_idx,
+				   IEEE80211_CONF_CHANGE_ANTENNA_GAIN);
 }
 
 static void ieee80211_rfkill_poll(struct wiphy *wiphy)
