@@ -4654,18 +4654,6 @@ tx_buf_release:
 				    BUFFER_ADDR_INFO1_RET_BUF_MGR);
 		ath12k_wifi8_dp_tx_exception_to_tx_comp(dp, paddr,
 							rbm, desc_id);
-#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
-		if (ppeds_tx_desc) {
-			spin_lock_bh(&dp->dp_hw_grp->ppeds_tx_desc_lock);
-			ppeds_tx_desc->in_use = false;
-			ppeds_tx_desc->flags = 0;
-			list_add_tail(&ppeds_tx_desc->list,
-				      &dp->dp_hw_grp->ppeds_tx_desc_free_list);
-			ppeds_tx_desc->skb = NULL;
-			spin_unlock_bh(&dp->dp_hw_grp->ppeds_tx_desc_lock);
-			dev_kfree_skb_any(skb);
-		}
-#endif
 	}
 
 	ath12k_hal_srng_access_end(ab, srng);
