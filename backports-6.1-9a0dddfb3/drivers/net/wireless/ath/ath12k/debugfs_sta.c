@@ -434,7 +434,16 @@ ath12k_dbg_sta_open_htt_peer_stats(struct inode *inode, struct file *file)
 		goto err;
 	}
 
+	spin_lock_bh(&ar->data_lock);
+	if (ar->debug.htt_stats.stats_req) {
+		spin_unlock_bh(&ar->data_lock);
+		vfree(stats_req);
+		ret = -EBUSY;
+		goto err;
+	}
+
 	ar->debug.htt_stats.stats_req = stats_req;
+	spin_unlock_bh(&ar->data_lock);
 	stats_req->ar = ar;
 	stats_req->type = type;
 	memcpy(stats_req->peer_addr, ctx->peer_addr, ETH_ALEN);
@@ -446,8 +455,10 @@ ath12k_dbg_sta_open_htt_peer_stats(struct inode *inode, struct file *file)
 	ar->debug.htt_stats.type = ATH12K_DBG_HTT_EXT_STATS_RESET;
 	return 0;
 out:
-	vfree(stats_req);
+	spin_lock_bh(&ar->data_lock);
 	ar->debug.htt_stats.stats_req = NULL;
+	spin_unlock_bh(&ar->data_lock);
+	vfree(stats_req);
 err:
 	ar->debug.htt_stats.type = ATH12K_DBG_HTT_EXT_STATS_RESET;
 	return ret;
@@ -465,7 +476,9 @@ ath12k_dbg_sta_release_htt_peer_stats(struct inode *inode, struct file *file)
 	ar = stats_req->ar;
 	if (!ar)
 		goto free;
+	spin_lock_bh(&ar->data_lock);
 	ar->debug.htt_stats.stats_req = NULL;
+	spin_unlock_bh(&ar->data_lock);
 
 free:
 	vfree(file->private_data);
