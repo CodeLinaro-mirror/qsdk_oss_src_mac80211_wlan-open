@@ -544,7 +544,8 @@ int ath12k_umac_reset_send_htt(struct ath12k_base *ab, int tx_event);
 void ath12k_umac_reset_send_abort(struct ath12k_base *ab)
 {
 	if (!ab->hw_params->support_umac_reset ||
-	    !ab->dp_umac_reset.shmem_vaddr_aligned)
+	    !ab->dp_umac_reset.shmem_vaddr_aligned ||
+	    !ab->dp_umac_reset.shmem_vaddr_unaligned)
 		return;
 
 	if (ath12k_umac_reset_send_htt(ab, ATH12K_UMAC_RESET_TX_CMD_ABORT_RESET))
