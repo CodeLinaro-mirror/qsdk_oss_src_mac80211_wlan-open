@@ -1244,6 +1244,11 @@ struct ath12k_telemetry_command {
 	u8 svc_id;
 	char intf_name[IFNAMSIZ];
 	u8 mac[ETH_ALEN];
+	/* When true, kernel emits parent event first, then child events (preorder) */
+	bool recursive;
+	/* Total NL events for this recursive request; set in root event only */
+	u16 total_events;
+	bool is_mlo;
 };
 
 enum ath12k_wlan_telemetry_feat {
