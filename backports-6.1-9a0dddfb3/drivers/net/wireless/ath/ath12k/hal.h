@@ -1678,6 +1678,7 @@ struct hal_ops {
 				      struct ieee80211_hdr *hdr);
 	void (*rx_desc_set_msdu_len)(struct hal_rx_desc *desc, u16 len);
 	u8 (*rx_desc_get_msdu_src_link_id)(struct hal_rx_desc *desc);
+	void (*extract_pn)(struct hal_rx_desc *rx_desc, u32 *pn);
 	void (*extract_rx_desc_data)(struct hal_rx_desc_data *rx_desc_data,
 				     struct hal_rx_desc *rx_desc,
 				     struct hal_rx_desc *ldesc);

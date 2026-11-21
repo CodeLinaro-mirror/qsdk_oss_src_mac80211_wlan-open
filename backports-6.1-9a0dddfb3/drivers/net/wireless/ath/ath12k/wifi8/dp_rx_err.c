@@ -509,6 +509,7 @@ ath12k_wifi8_dp_rx_h_defrag_reo_reinject(struct ath12k_dp *dp,
 	enum hal_wifi8_rx_buf_return_buf_manager idle_link_rbm = dp->idle_link_rbm;
 	const void *end;
 	u8 dst_ind;
+	u32 pn[3] = {0};
 
 	hal_rx_desc_sz = hal->hal_desc_sz;
 	link_desc_banks = dp->link_desc_banks;
@@ -528,6 +529,8 @@ ath12k_wifi8_dp_rx_h_defrag_reo_reinject(struct ath12k_dp *dp,
 			     HAL_RX_MSDU_EXT_DESC_INFO_INFO0_REO_DESTINATION_INDICATION);
 
 	memset(msdu0, 0, sizeof(*msdu0));
+
+	ath12k_wifi8_extract_pn(dp, rx_desc, &pn[0]);
 
 	msdu_info = u32_encode_bits(1,
 				    HAL_RX_MSDU_DESC_INFO_INFO0_FIRST_MSDU_IN_MPDU_FLAG) |
@@ -632,6 +635,8 @@ ath12k_wifi8_dp_rx_h_defrag_reo_reinject(struct ath12k_dp *dp,
 				HAL_RX_REO_MPDU_DESC_INFO_INFO1_RXDMA_ERR_CODE);
 
 	reo_ent_ring->rx_reo_mpdu_info.info1 = cpu_to_le32(mpdu_info);
+	reo_ent_ring->rx_reo_mpdu_info.pn_31_0 = cpu_to_le32(pn[0]);
+	reo_ent_ring->rx_reo_mpdu_info.pn_47_32 = cpu_to_le32(pn[1] & 0xffff);
 
 	ath12k_hal_srng_access_end(ab, srng);
 	spin_unlock_bh(&srng->lock);
