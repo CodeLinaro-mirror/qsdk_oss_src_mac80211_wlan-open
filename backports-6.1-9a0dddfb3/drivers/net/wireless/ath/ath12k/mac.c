@@ -7505,6 +7505,23 @@ static void ath12k_mac_unassign_link_vif(struct ath12k_link_vif *arvif)
 	if (dp_vif && dp_link_vif && link_id < ATH12K_DEFAULT_SCAN_LINK)
 		ath12k_mac_aggr_link_vif_to_mld_vif(arvif->ar, dp_vif, dp_link_vif);
 
+	if (!ath12k_mac_is_bridge_vdev(arvif)) {
+		wiphy_work_cancel(ah->hw->wiphy,
+				  &arvif->update_obss_color_notify_work);
+		wiphy_work_cancel(ah->hw->wiphy,
+				  &arvif->update_bcn_template_work);
+		wiphy_work_cancel(ah->hw->wiphy, &arvif->uhr_cu_notify_work);
+	}
+
+	wiphy_work_cancel(ah->hw->wiphy,
+			  &arvif->peer_ch_width_switch_work);
+	wiphy_work_cancel(ah->hw->wiphy, &arvif->set_dscp_tid_work);
+	wiphy_work_cancel(ah->hw->wiphy,
+			  &arvif->update_bcn_tx_status_work);
+	wiphy_work_cancel(ah->hw->wiphy, &arvif->tpc_ie_eirp_work);
+	wiphy_work_cancel(ah->hw->wiphy,
+			  &arvif->rtt_ctx.pasn_fw_peer_create_work);
+
 	if (arvif != &ahvif->deflink)
 		kfree(arvif);
 	else
