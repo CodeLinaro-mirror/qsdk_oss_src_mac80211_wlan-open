@@ -325,6 +325,9 @@ struct ath12k_msduq {
 	u8 msduq      : 6,
 	   reserved   : 1,
 	   txop_intent: 1;
+	u8 stream_id;
+	u8 stream_id_valid: 1,
+	   unused        : 7;
 };
 
 struct ath12k_dl_scs {
@@ -428,14 +431,16 @@ int ath12k_dp_peer_scs_data(struct ath12k_dp *dp,
 			    u8 scs_id,
 			    struct ath12k_dp_hw *dp_hw,
 			    u8 *msduq, u16 *qos_id,
-			    struct ath12k_dp_peer *dp_peer);
+			    struct ath12k_dp_peer *dp_peer,
+			    u16 *stream_id);
 u16 ath12k_dp_peer_scs_get_qos_id(struct ath12k_dp_peer_qos *qos, u8 scs_id);
 u8 ath12k_dp_peer_qos_msduq(struct ath12k_base *ab,
 			    struct ath12k_dp_peer_qos *qos,
 			    struct ath12k_dp_peer *dp_peer,
 			    struct ath12k_dp_hw *dp_hw,
 			    u16 qos_id, u8 svc_id,
-			    u8 qm_id, bool txop_intent);
+			    u8 qm_id, bool txop_intent,
+			    u16 *stream_id);
 u16 dp_peer_msduq_qos_id(struct ath12k_base *ab,
 			 struct ath12k_dp_peer_qos *qos,
 			 u8 msduq);

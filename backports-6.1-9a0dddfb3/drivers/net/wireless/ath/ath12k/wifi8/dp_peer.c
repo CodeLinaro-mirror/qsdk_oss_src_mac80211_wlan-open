@@ -616,8 +616,22 @@ void ath12k_wifi8_dp_peer_cleanup(struct ath12k_dp *dp, struct ath12k_dp_hw *dp_
 	kfree(dp_peer->rx_tid);
 	dp_peer->rx_tid = NULL;
 	if (dp_peer->qos) {
+		struct ath12k_dp_hw_group *grp = dp_peer->dp_hw_grp;
+		struct ath12k_msduq *msduq;
+		u8 tid, q, sid;
+
 		if (dp_peer->qos->telemetry_peer_ctx)
 			ath12k_telemetry_peer_ctx_free(dp_peer->qos->telemetry_peer_ctx);
+
+		/* release stream resources */
+		for (tid = 0; tid < QOS_TID_MAX; tid++) {
+			for (q = 0; q < QOS_TID_MDSUQ_MAX; q++) {
+				msduq = &dp_peer->qos->msduq_map[tid][q];
+				sid = msduq->stream_id;
+				if (msduq->stream_id_valid)
+					ath12k_wifi8_dp_tx_stream_release(grp, sid);
+			}
+		}
 
 		kfree(dp_peer->qos);
 	}
@@ -1557,6 +1571,35 @@ void ath12k_wifi8_dp_link_peer_assign_id(struct ath12k_dp *dp, struct ath12k *ar
 
 	dp_hw_grp_wifi8 = ath12k_get_dp_hw_group_wifi8(dp->dp_hw_grp);
 
+	/* Link added to an existing peer: give every Stream of the peer a Band
+	 * for this link. peer->hw_link_id is not set yet at this point; it
+	 * equals ar->hw_link_id. Streams created later pick up the link from
+	 * peer_links_map instead, so a peer without streams is a no-op.
+	 */
+	if (peer->dp_peer && peer->dp_peer->qos && !peer->is_bridge_peer &&
+	    !peer->dp_peer->is_vdev_peer) {
+		struct ath12k_msduq *msduq;
+		u16 band_id = ATH12K_WIFI8_INVALID_BAND_ID;
+		u8 q, t;
+		int ret;
+
+		for (t = 0; t < QOS_TID_MAX; t++) {
+			for (q = 0; q < QOS_TID_MDSUQ_MAX; q++) {
+				msduq = &peer->dp_peer->qos->msduq_map[t][q];
+				if (!msduq->stream_id_valid)
+					continue;
+				ret = ath12k_wifi8_dp_tx_stream_add_band(dp->dp_hw_grp,
+									 msduq->stream_id,
+									 ar->hw_link_id,
+									 &band_id);
+				ath12k_err(NULL,
+					   "wifi8 stream %u link %u add_band ret %d band_id %u\n",
+					   msduq->stream_id, ar->hw_link_id, ret,
+					   ret ? ATH12K_WIFI8_INVALID_BAND_ID : band_id);
+			}
+		}
+	}
+
 	if (!ath12k_dp_vow_stats_enabled(&ar->dp) ||
 	    peer->dp_peer->is_vdev_peer) {
 		/*
@@ -1612,6 +1655,26 @@ void ath12k_wifi8_dp_link_peer_unassign_id(struct ath12k_dp *dp, struct ath12k *
 	dp_hw_grp_wifi8 = ath12k_get_dp_hw_group_wifi8(dp->dp_hw_grp);
 	ath12k_wifi8_stats_id_map_update_hw_link(dp_hw_grp_wifi8, peer->dp_peer,
 						       peer);
+
+	if (peer->dp_peer->qos) {
+		struct ath12k_msduq *msduq;
+		u8 q, t;
+		int ret;
+
+		for (t = 0; t < QOS_TID_MAX; t++) {
+			for (q = 0; q < QOS_TID_MDSUQ_MAX; q++) {
+				msduq = &peer->dp_peer->qos->msduq_map[t][q];
+				if (!msduq->stream_id_valid)
+					continue;
+				ret = ath12k_wifi8_dp_tx_stream_remove_band
+					(dp->dp_hw_grp, msduq->stream_id,
+					 peer->hw_link_id);
+				ath12k_err(NULL,
+					   "wifi8 stream %u link %u remove_band ret %d\n",
+					   msduq->stream_id, peer->hw_link_id, ret);
+			}
+		}
+	}
 
 	/* VoW disabled path: free the single shared link_band_id */
 	if (peer->link_band_id < ATH12K_MAX_STATS_ID) {

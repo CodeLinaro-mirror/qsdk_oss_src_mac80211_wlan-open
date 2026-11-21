@@ -230,7 +230,7 @@ static u8 ath12k_sdwf_alloc_msduq(struct ath12k_base *ab,
 				  struct ath12k_dp_hw *dp_hw,
 				  struct ath12k_dp_peer *dp_peer,
 				  u32 svc_id,
-				  bool scs)
+				  bool scs, u16 *stream_id)
 {
 	struct ath12k_qos_ctx *qos_ctx;
 	u16 qos_id;
@@ -251,7 +251,7 @@ static u8 ath12k_sdwf_alloc_msduq(struct ath12k_base *ab,
 			scs_id = u32_get_bits(svc_id, SCS_SVC_ID_MASK);
 			ath12k_dp_peer_scs_data(ab->dp, scs_id,
 						dp_hw, &msduq, &qos_id,
-						dp_peer);
+						dp_peer, stream_id);
 		} else {
 			msduq = u32_get_bits(svc_id, SCS_SVC_ID_MASK);
 		}
@@ -268,7 +268,7 @@ static u8 ath12k_sdwf_alloc_msduq(struct ath12k_base *ab,
 
 	spin_lock_bh(&qos->lock);
 	msduq = ath12k_dp_peer_qos_msduq(ab, qos, dp_peer, dp_hw, qos_id,
-					 svc_id, 0, false);
+					 svc_id, 0, false, stream_id);
 	spin_unlock_bh(&qos->lock);
 ret:
 	return msduq;
@@ -504,7 +504,8 @@ u8 ath12k_sdwf_get_peer_msduq(struct ath12k_base *ab,
 
 u16 ath12k_sdwf_get_msduq(struct wireless_dev *wdev,
 			  u8 *peer_mac, u32 svc_id,
-			  bool scs, u32 dscp_pcp, bool pcp)
+			  bool scs, u32 dscp_pcp, bool pcp,
+			  u16 *stream_id)
 {
 	struct ath12k_base *ab;
 	struct ath12k *ar;
@@ -604,7 +605,7 @@ u16 ath12k_sdwf_get_msduq(struct wireless_dev *wdev,
 	}
 
 	msduq = ath12k_sdwf_alloc_msduq(ar->ab, &ar->ah->dp_hw, dp_peer,
-					svc_id, scs);
+					svc_id, scs, stream_id);
 	if (msduq != QOS_INVALID_MSDUQ)
 		ret_msduq = FIELD_PREP(SDWF_PEER_ID, peer_id) |
 				FIELD_PREP(SDWF_MSDUQ_ID, msduq);
@@ -632,7 +633,7 @@ u16 ath12k_sdwf_get_msduq_peer(struct wireless_dev *wdev,
 
 	return ath12k_sdwf_get_msduq(wdev, peer_mac,
 				     dl_params->service_id,
-				     scs_mscs, dscp_pcp, pcp);
+				     scs_mscs, dscp_pcp, pcp, stream_id);
 }
 
 void
@@ -1083,16 +1084,22 @@ static void ath12k_copy_tx_stats(struct ath12k_dp_qos_tx_stats *src,
 	}
 }
 
-void ath12k_telemetry_update_tx_stats(struct ath12k_dp_qos_tx_stats *tx, u8 link_id,
+void ath12k_telemetry_update_tx_stats(struct ath12k_dp *dp,
+				      struct ath12k_dp_qos_tx_stats *tx,
+				      u8 link_id,
 				      struct ath12k_dp_link_peer *link_peer,
 				      struct ath12k_dp_peer *mld_peer,
-				      u8 tid, u8 q_idx)
+				      u8 tid, u8 q_idx,
+				      u32 *mcs_bins_out)
 {
 	struct ath12k_dp_qos_tx_stats *qos_tx;
 	struct ath12k_dp_peer_qos *qos = NULL;
+	struct ath12k_dp_peer_qos *qos_ptr;
+	struct ath12k_msduq *msduq_info;
 	struct ath12k_mld_qos_stats *mld_qos = NULL;
 	u32 throughput = 0, ingress_rate = 0, msduq = 0, retries_pct = 0;
 	u32 min_tput = 0, max_tput = 0, avg_tput = 0, per = 0;
+	const u8 orig_link_id = link_id;
 
 	qos = mld_peer->qos;
 	if (!qos)
@@ -1150,17 +1157,41 @@ tele_stats_fill:
 		mld_qos->burst_size_stats.success_cnt;
 	tx->burst_size_stats.failure_cnt =
 		mld_qos->burst_size_stats.failure_cnt;
+
+	/* Compact SW pkt_type[] into 8-bin mcs_bins */
+	if (mcs_bins_out)
+		ath12k_dp_compact_mcs_bins(tx->pkt_type, mcs_bins_out,
+					   ATH12K_SDWF_MCS_BIN_NUM);
+
+	/* If stream allocated, override with HW stream rate stats */
+	qos_ptr = mld_peer->qos;
+	if (qos_ptr) {
+		msduq_info = &qos_ptr->msduq_map[tid][q_idx];
+		if (msduq_info->stream_id_valid && dp) {
+			u8 hw_link = (orig_link_id == INVALID_LINK_ID)
+				     ? ATH12K_DP_HW_LINK_ID_INVALID
+				     : link_peer->hw_link_id;
+
+			ath12k_dp_arch_tx_stream_get_rate_stats(dp,
+								msduq_info->stream_id,
+								hw_link,
+								tx,
+								mcs_bins_out);
+		}
+	}
 }
 
 static int
 ath12k_telemetry_get_qos_txstats(struct ath12k_base *ab,
 				 struct ath12k_dp_link_peer_qos_stats *link_qos_stats,
 				 u8 svc_id, u8 link_id,
-				 struct ath12k_dp_link_peer *link_peer)
+				 struct ath12k_dp_link_peer *link_peer,
+				 struct ath12k_mcs_stats *mcs_stats)
 {
 	struct ath12k_dp_peer *mld_peer;
 	struct ath12k_dp_qos_tx_stats *tx;
 	u8 tid, q_idx;
+	u32 *mcs_bins;
 
 	if (!link_qos_stats)
 		return -ENODATA;
@@ -1170,16 +1201,22 @@ ath12k_telemetry_get_qos_txstats(struct ath12k_base *ab,
 		for (tid = 0; tid < QOS_TID_MAX; tid++) {
 			for (q_idx = 0; q_idx < QOS_TID_MDSUQ_MAX; q_idx++) {
 				tx = &link_qos_stats->tx[tid][q_idx];
-				ath12k_telemetry_update_tx_stats(tx, link_id, link_peer,
-								 mld_peer, tid, q_idx);
+				mcs_bins = &mcs_stats->tx_mcs_bins[tid][q_idx][0];
+				ath12k_telemetry_update_tx_stats(ab->dp, tx, link_id,
+								 link_peer, mld_peer,
+								 tid, q_idx, mcs_bins);
 			}
 		}
 	} else {
 		tx = &link_qos_stats->tx[0][0];
+		mcs_bins = &mcs_stats->tx_mcs_bins[0][0][0];
 		if (ath12k_get_msduq_id(ab, svc_id, mld_peer, &tid,
 					&q_idx))
 			return -EINVAL;
-		ath12k_telemetry_update_tx_stats(tx, link_id, link_peer, mld_peer, tid, q_idx);
+		ath12k_telemetry_update_tx_stats(ab->dp, tx, link_id,
+						 link_peer, mld_peer,
+						 tid, q_idx,
+						 mcs_bins);
 		link_qos_stats->tid = tid;
 		link_qos_stats->msduq = q_idx;
 	}
@@ -1205,7 +1242,8 @@ static void ath12k_copy_delay_stats(struct ath12k_dp_qos_delay_stats *src,
 	dst->delay_failure += src->delay_failure;
 }
 
-void ath12k_telemetry_update_delay_stats(struct ath12k_dp_qos_delay_stats *delay,
+void ath12k_telemetry_update_delay_stats(struct ath12k_dp *dp,
+					 struct ath12k_dp_qos_delay_stats *delay,
 					 u8 link_id,
 					 struct ath12k_dp_link_peer *link_peer,
 					 struct ath12k_dp_peer *mld_peer,
@@ -1214,8 +1252,10 @@ void ath12k_telemetry_update_delay_stats(struct ath12k_dp_qos_delay_stats *delay
 {
 	struct ath12k_dp_qos_delay_stats *qos_delay;
 	struct ath12k_dp_peer_qos *qos = NULL;
+	struct ath12k_msduq *msduq_info;
 	u32 nwdelay_avg = 0, swdelay_avg = 0, hwdelay_avg = 0;
 	enum hist_types hist_type = HIST_TYPE_MAX;
+	const u8 orig_link_id = link_id;
 
 	qos = mld_peer->qos;
 	if (!qos)
@@ -1258,6 +1298,18 @@ tele_stats_fill:
 	}
 
 	ath12k_copy_hist_bucket_arr(b_info, hist_type);
+
+	msduq_info = &qos->msduq_map[tid][q_idx];
+	if (msduq_info->stream_id_valid && dp) {
+		u8 hw_link = (orig_link_id == INVALID_LINK_ID)
+			     ? ATH12K_DP_HW_LINK_ID_INVALID
+			     : link_peer->hw_link_id;
+
+		ath12k_dp_arch_tx_stream_get_latency_stats(dp,
+							   msduq_info->stream_id,
+							   hw_link,
+							   delay);
+	}
 }
 
 static int
@@ -1279,7 +1331,8 @@ ath12k_telemetry_get_qos_delaystats(struct ath12k_base *ab,
 		for (tid = 0; tid < QOS_TID_MAX; tid++) {
 			for (q_idx = 0; q_idx < QOS_TID_MDSUQ_MAX; q_idx++) {
 				delay = &link_qos_stats->delay[tid][q_idx];
-				ath12k_telemetry_update_delay_stats(delay,
+				ath12k_telemetry_update_delay_stats(ab->dp,
+								    delay,
 								    link_id,
 								    link_peer,
 								    mld_peer,
@@ -1293,7 +1346,7 @@ ath12k_telemetry_get_qos_delaystats(struct ath12k_base *ab,
 		if (ath12k_get_msduq_id(ab, svc_id, mld_peer, &tid,
 					&q_idx))
 			return -EINVAL;
-		ath12k_telemetry_update_delay_stats(delay, link_id,
+		ath12k_telemetry_update_delay_stats(ab->dp, delay, link_id,
 						    link_peer, mld_peer,
 						    tid, q_idx, b_info);
 		link_qos_stats->tid = tid;
@@ -1419,6 +1472,7 @@ skip_link_mac_fill:
 	spin_lock_bh(&ab->dp->dp_lock);
 	struct ath12k_dp_link_peer_qos_stats *qos_stats =
 		telemetry_peer->link_peer_stats.link_qos_stats;
+	struct ath12k_mcs_stats *mcs_stats = &telemetry_peer->mcs_stats;
 	struct ath12k_dp_hist_bucket_info *b_info = &telemetry_peer->bucket_info;
 	if (cmd->feat.feat_sdwfdelay) {
 		ret = ath12k_telemetry_get_qos_delaystats(ab,
@@ -1436,7 +1490,7 @@ skip_link_mac_fill:
 						       qos_stats,
 						       cmd->svc_id,
 						       cmd->link_id,
-						       peer);
+						       peer, mcs_stats);
 	}
 
 end:

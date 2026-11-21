@@ -935,6 +935,19 @@ struct ath12k_dp_arch_ops {
 				  struct ath12k_dp_peer *dp_peer,
 				  u8 msduq, u16 qos_id,
 				  u8 qm_id, bool txop_intent);
+	int (*dp_sdwf_stream_alloc)(struct ath12k_dp_hw_group *dp_hw_grp,
+				    struct ath12k_dp_peer *dp_peer,
+				    u16 msduq, u16 qos_id,
+				    u8 *stream_id);
+	void (*dp_tx_stream_get_latency_stats)(struct ath12k_dp_hw_group *dp_hw_grp,
+					       u8 stream_id,
+					       u8 hw_link_id,
+					       struct ath12k_dp_qos_delay_stats *delay);
+	void (*dp_tx_stream_get_rate_stats)(struct ath12k_dp_hw_group *dp_hw_grp,
+					    u8 stream_id,
+					    u8 hw_link_id,
+					    struct ath12k_dp_qos_tx_stats *tx,
+					    u32 *mcs_bins_out);
 	int (*peer_tx_tid_update_for_smd)(struct ath12k_base *ab,
 					  struct ath12k_dp_hw *dp_hw,
 					  struct ieee80211_vif *vif,
@@ -2044,6 +2057,67 @@ static inline int ath12k_dp_qos_queue_setup(struct ath12k_dp *dp,
 							msduq, qos_id,
 							qm_id, txop_intent);
 	return -EOPNOTSUPP;
+}
+
+static inline int ath12k_dp_sdwf_stream_alloc(struct ath12k_dp *dp,
+					      struct ath12k_dp_peer *dp_peer,
+					      u16 msduq, u16 qos_id,
+					      u8 *stream_id)
+{
+	if (dp->arch_ops->dp_sdwf_stream_alloc)
+		return dp->arch_ops->dp_sdwf_stream_alloc(dp->dp_hw_grp, dp_peer,
+							  msduq, qos_id, stream_id);
+	return -EOPNOTSUPP;
+}
+
+/**
+ * ath12k_dp_arch_tx_stream_get_latency_stats() - Fetch HW-accumulated TX
+ *	stream latency stats and override HW-sourced fields in @delay.
+ *	No-op on non-wifi8 targets (NULL op pointer).
+ * @dp:        DP instance (provides dp_hw_grp and arch_ops).
+ * @stream_id: Stream ID from qos->msduq_map[tid][q_idx].stream_id.
+ * @hw_link_id: HW link ID from dp_link_peer->hw_link_id.
+ *              ATH12K_DP_HW_LINK_ID_INVALID triggers all-band accumulation.
+ * @delay:     ath12k_dp_qos_delay_stats; HW-sourced fields overridden in-place.
+ */
+static inline void
+ath12k_dp_arch_tx_stream_get_latency_stats(struct ath12k_dp *dp,
+					   u8 stream_id,
+					   u8 hw_link_id,
+					   struct ath12k_dp_qos_delay_stats *delay)
+{
+	if (dp->arch_ops->dp_tx_stream_get_latency_stats)
+		dp->arch_ops->dp_tx_stream_get_latency_stats(dp->dp_hw_grp,
+							     stream_id,
+							     hw_link_id,
+							     delay);
+}
+
+/**
+ * ath12k_dp_arch_tx_stream_get_rate_stats() - Fetch HW-accumulated TX stream
+ *	rate stats, override HW-sourced fields in @tx, and fill @mcs_bins_out.
+ *	No-op on non-wifi8 targets (NULL op pointer).
+ * @dp:          DP instance (provides dp_hw_grp and arch_ops).
+ * @stream_id:   Stream ID from qos->msduq_map[tid][q_idx].stream_id.
+ * @hw_link_id:  HW link ID from dp_link_peer->hw_link_id.
+ *               ATH12K_DP_HW_LINK_ID_INVALID triggers all-band accumulation.
+ * @tx:          ath12k_dp_qos_tx_stats; HW-sourced fields overridden in-place.
+ * @mcs_bins_out: Output array of ATH12K_SDWF_MCS_BIN_NUM u32 MCS bin counts;
+ *               overrides the SW-compacted values from ath12k_dp_compact_mcs_bins().
+ */
+static inline void
+ath12k_dp_arch_tx_stream_get_rate_stats(struct ath12k_dp *dp,
+					u8 stream_id,
+					u8 hw_link_id,
+					struct ath12k_dp_qos_tx_stats *tx,
+					u32 *mcs_bins_out)
+{
+	if (dp->arch_ops->dp_tx_stream_get_rate_stats)
+		dp->arch_ops->dp_tx_stream_get_rate_stats(dp->dp_hw_grp,
+							  stream_id,
+							  hw_link_id,
+							  tx,
+							  mcs_bins_out);
 }
 
 static inline int ath12k_dp_arch_get_coredump_seg_count(struct ath12k_dp *dp)

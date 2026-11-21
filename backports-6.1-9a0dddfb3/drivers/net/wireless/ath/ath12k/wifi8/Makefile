@@ -31,7 +31,8 @@ ath12k_wifi8-y += core.o \
 		  umac_reset.o \
 		  ptp.o \
 		  dp_telemetry.o \
-		  dp_rx_err.o
+		  dp_rx_err.o \
+		  dp_stream_stats.o
 
 ath12k_wifi8-$(CPTCFG_QCN_EXTN) +=  qcn_extns/wifi8_hw_extn.o \
 				    qcn_extns/mgmt_rx_extn.o \

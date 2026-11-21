@@ -7859,10 +7859,12 @@ static int ath12k_fill_peer_rx_stats(struct ath12k *ar,
 
 static int
 ath12k_tele_sdwftx_stats_update(struct sk_buff *skb, struct ath12k_dp_qos_tx_stats *tx,
-				u8 tid, u8 q_id)
+				u8 tid, u8 q_id,
+				const u32 *mcs_bins)
 {
 	struct nlattr *attr1 = NULL, *attr2 = NULL;
 	int ret = -EINVAL, pkt_type, mcs;
+	int bin;
 
 	if (nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_TELE_SDWFTX_QUEUE_DEPTH, tx->queue_depth) ||
 	    nla_put_u32(skb, QCA_WLAN_VENDOR_ATTR_TELE_SDWFTX_THROUGHPUT, tx->throughput) ||
@@ -8004,12 +8006,6 @@ ath12k_tele_sdwftx_stats_update(struct sk_buff *skb, struct ath12k_dp_qos_tx_sta
 	nla_nest_end(skb, attr2);
 	nla_nest_end(skb, attr1);
 
-	u32 mcs_bins[ATH12K_SDWF_MCS_BIN_NUM];
-	int bin;
-
-	ath12k_dp_compact_mcs_bins(tx->pkt_type, mcs_bins,
-				   ATH12K_SDWF_MCS_BIN_NUM);
-
 	attr1 = nla_nest_start(skb,
 			       QCA_WLAN_VENDOR_ATTR_TELE_SDWFTX_MCS_BIN);
 	if (!attr1) {
@@ -8094,12 +8090,14 @@ end:
 
 static int ath12k_fill_sdwftx_stats(struct sk_buff *skb,
 			     struct ath12k_dp_link_peer_qos_stats *link_qos_stats,
+			     struct ath12k_mcs_stats *mcs_stats,
 			     u8 svc_id)
 {
 	struct nlattr *attr = NULL;
 	struct ath12k_dp_qos_tx_stats *tx = NULL;
 	int ret = -EINVAL;
 	u8 msduq = 0, tid, q_idx;
+	u32 *mcs_bins;
 
 	if (svc_id == 0) {
 		for (tid = 0; tid < QCA_WLAN_VENDOR_ATTR_TELE_SDWF_TID_MAX &&
@@ -8108,13 +8106,15 @@ static int ath12k_fill_sdwftx_stats(struct sk_buff *skb,
 			     q_idx < QCA_WLAN_VENDOR_ATTR_TELE_SDWF_MSDUQ_PER_TID_MAX &&
 			     q_idx < QOS_TID_MDSUQ_MAX; q_idx++) {
 				tx = &link_qos_stats->tx[tid][q_idx];
+				mcs_bins = &mcs_stats->tx_mcs_bins[tid][q_idx][0];
 				attr = nla_nest_start(skb, msduq);
 				if (!attr) {
 					ath12k_err(NULL, "nla_nest_failure: SDWF TX for msduq %u\n", msduq);
 					goto end;
 				}
 				ret = ath12k_tele_sdwftx_stats_update(skb, tx,
-							  tid, q_idx);
+								      tid, q_idx,
+								      mcs_bins);
 				if (ret) {
 					ath12k_err(NULL, "sdwf tx stats update failure for msduq %u\n", msduq);
 					goto end;
@@ -8136,7 +8136,8 @@ static int ath12k_fill_sdwftx_stats(struct sk_buff *skb,
 		}
 
 		ret = ath12k_tele_sdwftx_stats_update(skb, tx, link_qos_stats->tid,
-						      link_qos_stats->msduq);
+						      link_qos_stats->msduq,
+						      mcs_stats->tx_mcs_bins[0][0]);
 		if (ret) {
 			ath12k_err(NULL, "sdwf tx stats update failure for msduq : 0\n");
 			goto end;
@@ -8309,6 +8310,7 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 	struct ath12k_dp_proto_stats_peer *proto = NULL;
 	struct ath12k_dp_mld_agg_latency_peer_stats *agg_mld_stats = NULL;
 	struct ath12k_dp_link_peer_qos_stats *qos_stats = NULL;
+	struct ath12k_mcs_stats *mcs_stats;
 	struct ath12k_rx_ppdu_stats *rx_mon_stats;
 	struct nlattr *attr;
 	int ret = -EINVAL;
@@ -8487,6 +8489,7 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 		}
 
 		qos_stats = telemetry_peer->link_peer_stats.link_qos_stats;
+		mcs_stats = &telemetry_peer->mcs_stats;
 		b_info = &telemetry_peer->bucket_info;
 		if (cmd->feat.feat_sdwftx) {
 			attr = nla_nest_start(vendor_event,
@@ -8499,6 +8502,7 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 
 			if (ath12k_fill_sdwftx_stats(vendor_event,
 						     qos_stats,
+						     mcs_stats,
 						     cmd->svc_id)) {
 				ath12k_err(NULL, "nla put failure: SDWF tx stats");
 				ret = -EINVAL;

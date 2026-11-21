@@ -504,6 +504,7 @@ ath12k_wifi8_dp_qos_update(struct ath12k_dp *dp, struct ath12k_pdev_dp *dp_pdev,
 	u8 msduq;
 	u16 peer_id;
 	u16 qos_id = QOS_ID_MAX;
+	u16 stream_id = STREAM_ID_INVALID;
 	int ret;
 
 	if (mark & SDWF_VALID_MASK) {
@@ -532,7 +533,7 @@ ath12k_wifi8_dp_qos_update(struct ath12k_dp *dp, struct ath12k_pdev_dp *dp_pdev,
 		ret = ath12k_dp_peer_scs_data(dp,
 					      scs_id, dp_pdev->dp_hw,
 					      &msduq, &qos_id,
-					      dp_peer);
+					      dp_peer, &stream_id);
 		if (ret != 0) {
 			ath12k_err(dp->ab, "SCS Peer Data is NULL");
 			return;

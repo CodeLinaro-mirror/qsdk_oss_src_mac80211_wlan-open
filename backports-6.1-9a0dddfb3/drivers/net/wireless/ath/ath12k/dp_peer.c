@@ -1548,11 +1548,14 @@ static u8 ath12k_get_tid_msduq(struct ath12k_base *ab,
 			       struct ath12k_dp_peer *dp_peer,
 			       struct ath12k_dp_hw *dp_hw,
 			       u16 qos_id, u8 svc_id, u8 tid,
-			       u8 qm_id, bool txop_intent)
+			       u8 qm_id, bool txop_intent,
+			       u16 *stream_id)
 {
 	struct ath12k_dp *dp = ath12k_ab_to_dp(ab);
 	void *telemetry_peer_ctx;
 	u8 q, msduq = QOS_INVALID_MSDUQ;
+	u8 new_stream_id;
+	int ret;
 
 	/* Find matching msduq with qos_id in the reserved pool.
 	 * For dedicated_queue (txop_intent=true), only reuse a slot
@@ -1568,6 +1571,8 @@ static u8 ath12k_get_tid_msduq(struct ath12k_base *ab,
 		    qos->msduq_map[tid][q].qm_id != qm_id)
 			continue;
 		msduq = qos->msduq_map[tid][q].msduq;
+		if (qos->msduq_map[tid][q].stream_id_valid)
+			*stream_id = qos->msduq_map[tid][q].stream_id;
 		ath12k_dbg(ab, ATH12K_DBG_QOS,
 			   "Res:msduq 0x%x:tid %u usrdefq %u\n",
 			   msduq, tid, q);
@@ -1615,10 +1620,29 @@ static u8 ath12k_get_tid_msduq(struct ath12k_base *ab,
 			}
 		}
 
+		qos->msduq_map[tid][q].stream_id_valid = false;
+
 		if (ath12k_dp_qos_queue_setup(dp, dp->dp_hw_grp,
 					      dp_peer, msduq, qos_id,
-					      qm_id, txop_intent))
+					      qm_id, txop_intent)) {
 			msduq = QOS_INVALID_MSDUQ;
+			break;
+		}
+
+		ret = ath12k_dp_sdwf_stream_alloc(dp, dp_peer, msduq,
+						  qos_id, &new_stream_id);
+		if (ret) {
+			if (ret != -EOPNOTSUPP) {
+				ath12k_dbg(ab, ATH12K_DBG_QOS,
+					   "stream id alloc failed ret %d msduq 0x%x tid %u\n",
+					   ret, msduq, tid);
+			}
+		} else {
+			qos->msduq_map[tid][q].stream_id = new_stream_id;
+			qos->msduq_map[tid][q].stream_id_valid = true;
+			*stream_id = new_stream_id;
+		}
+
 		break;
 	}
 
@@ -1630,7 +1654,8 @@ u8 ath12k_dp_peer_qos_msduq(struct ath12k_base *ab,
 			    struct ath12k_dp_peer *dp_peer,
 			    struct ath12k_dp_hw *dp_hw,
 			    u16 qos_id, u8 svc_id,
-			    u8 qm_id, bool txop_intent)
+			    u8 qm_id, bool txop_intent,
+			    u16 *stream_id)
 {
 	u8 msduq;
 	u8 qos_tid;
@@ -1645,7 +1670,8 @@ u8 ath12k_dp_peer_qos_msduq(struct ath12k_base *ab,
 
 	/* Get MSDUQ for excat QoS profile TID */
 	msduq = ath12k_get_tid_msduq(ab, qos, dp_peer, dp_hw, qos_id,
-				     svc_id, qos_tid, qm_id, txop_intent);
+				     svc_id, qos_tid, qm_id, txop_intent,
+				     stream_id);
 
 	/* Get MSDUQ for lower QoS profile TID */
 	if (msduq == QOS_INVALID_MSDUQ && qos_tid != 0) {
@@ -1654,7 +1680,8 @@ u8 ath12k_dp_peer_qos_msduq(struct ath12k_base *ab,
 		while (tid < qos_tid) {
 			msduq = ath12k_get_tid_msduq(ab, qos, dp_peer, dp_hw,
 						     qos_id, svc_id, tid,
-						     qm_id, txop_intent);
+						     qm_id, txop_intent,
+						     stream_id);
 			if (msduq != QOS_INVALID_MSDUQ)
 				break;
 			--tid;
@@ -1667,7 +1694,8 @@ u8 ath12k_dp_peer_qos_msduq(struct ath12k_base *ab,
 		while (tid < QOS_MAX_TID) {
 			msduq = ath12k_get_tid_msduq(ab, qos, dp_peer, dp_hw,
 						     qos_id, svc_id, tid,
-						     qm_id, txop_intent);
+						     qm_id, txop_intent,
+						     stream_id);
 			if (msduq != QOS_INVALID_MSDUQ)
 				break;
 			++tid;
@@ -1792,7 +1820,8 @@ int ath12k_dp_peer_scs_data(struct ath12k_dp *dp,
 			    u8 scs_id,
 			    struct ath12k_dp_hw *dp_hw,
 			    u8 *queue, u16 *id,
-			    struct ath12k_dp_peer *dp_peer)
+			    struct ath12k_dp_peer *dp_peer,
+			    u16 *stream_id)
 {
 	struct ath12k_dp_peer_qos *qos;
 	u16 qos_data;
@@ -1817,6 +1846,18 @@ int ath12k_dp_peer_scs_data(struct ath12k_dp *dp,
 			      SCS_QOS_ID_MASK);
 
 	if (msduq != QOS_INVALID_MSDUQ && qos_id < QOS_ID_INVALID) {
+		if (msduq >= MSDUQ_MAX_DEF) {
+			u8 msduq_idx = msduq - MSDUQ_MAX_DEF;
+			u8 tid = u8_get_bits(msduq_idx, MSDUQ_TID_MASK);
+			u8 q = u8_get_bits(msduq_idx, MSDUQ_MASK);
+
+			if (tid < QOS_TID_MAX && q < QOS_TID_MDSUQ_MAX &&
+			    qos->msduq_map[tid][q].reserved &&
+			    qos->msduq_map[tid][q].msduq == msduq &&
+			    qos->msduq_map[tid][q].stream_id_valid)
+				*stream_id = qos->msduq_map[tid][q].stream_id;
+		}
+
 		ret = 0;
 		goto ret;
 	}
@@ -1832,7 +1873,8 @@ int ath12k_dp_peer_scs_data(struct ath12k_dp *dp,
 		msduq = ath12k_dp_peer_qos_msduq(dp->ab, qos, dp_peer,
 						 dp_hw, qos_id, scs_id,
 						 scs_id,
-						 qos->scs_map[scs_id].dedicated_queue);
+						 qos->scs_map[scs_id].dedicated_queue,
+						 stream_id);
 
 	if (msduq == QOS_INVALID_MSDUQ)
 		goto ret;

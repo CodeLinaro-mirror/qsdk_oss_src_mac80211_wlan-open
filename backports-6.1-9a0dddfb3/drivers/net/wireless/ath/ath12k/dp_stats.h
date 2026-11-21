@@ -845,6 +845,13 @@ struct ath12k_mld_qos_stats {
 	u8 lat_hist_type;
 };
 
+/*
+ * Interface struct to fetch mcs stats
+ */
+struct ath12k_mcs_stats {
+	u32 tx_mcs_bins[QOS_TID_MAX][QOS_TID_MDSUQ_MAX][ATH12K_SDWF_MCS_BIN_NUM];
+};
+
 DECLARE_EWMA(avg_ack_rssi, 10, 8)
 
 /**
@@ -1298,6 +1305,7 @@ struct ath12k_telemetry_dp_peer {
 	/* mac80211-layer TX/RX flow counters - per peer */
 	struct ath12k_mac80211_flow_stats mac80211_flow;
 	struct ath12k_dp_hist_bucket_info bucket_info;
+	struct ath12k_mcs_stats mcs_stats;
 };
 
 /**

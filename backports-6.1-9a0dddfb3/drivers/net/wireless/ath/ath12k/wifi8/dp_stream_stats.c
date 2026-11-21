@@ -1368,13 +1368,13 @@ ath12k_wifi8_dp_tx_stream_get_rate_stats(struct ath12k_dp_hw_group *dp_hw_grp,
 	tx->total_retries_count = (u32)total_retransmissions;
 
 	/* Instantaneous rates (kbps) */
-	tx->throughput   = (u32)(inst_egress_bytes * 8 / win_ms);
-	tx->ingress_rate = (u32)(total_ingress_bytes * 8 / win_ms);
+	tx->throughput   = (u32)div_u64(inst_egress_bytes * 8, win_ms);
+	tx->ingress_rate = (u32)div_u64(total_ingress_bytes * 8, win_ms);
 
 	/* Min/max throughput (kbps) */
 	tx->min_throughput = (min_egress_bytes == U64_MAX) ? 0 :
-			     (u32)(min_egress_bytes * 8 / win_ms);
-	tx->max_throughput = (u32)(max_egress_bytes * 8 / win_ms);
+			     (u32)div_u64(min_egress_bytes * 8, win_ms);
+	tx->max_throughput = (u32)div_u64(max_egress_bytes * 8, win_ms);
 
 	/* Cumulative average throughput (kbps) */
 	if (num_windows)
