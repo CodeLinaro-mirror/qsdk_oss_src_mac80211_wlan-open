@@ -309,6 +309,8 @@ int cfg80211_mlme_auth(struct cfg80211_registered_device *rdev,
 	if (req->link_id >= 0 &&
 	    !(wdev->wiphy->flags & WIPHY_FLAG_SUPPORTS_MLO))
 		return -EINVAL;
+	if (req->link_id >= 0 && !req->ap_mld_addr)
+		return -EINVAL;
 
 	if (req->auth_type == NL80211_AUTHTYPE_SHARED_KEY) {
 		if (!req->key || !req->key_len ||
