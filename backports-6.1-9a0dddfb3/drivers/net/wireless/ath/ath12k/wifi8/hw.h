@@ -81,6 +81,15 @@
 /* Dedicated interrupt group for fw_tqm2sw ring (FW-owned buffer WAR) */
 #define ATH12K_FW_TQM2SW_RING_MASK_0   0x1
 
+#ifdef CPTCFG_QCN_EXTN
+/* Wi-Fi Radar: 40-byte common and 32-byte feature-specific ucode headers.
+ * Relay sub-buffer count and size (one record must fit in one sub-buffer)
+ */
+#define ATH12K_WIFI_RADAR_DMA_HDR_SIZE 72
+#define ATH12K_WIFI_RADAR_NUM_STREAM_BUFS 127
+#define ATH12K_WIFI_RADAR_STREAM_BUF_SIZE 61464
+#endif
+
 /*
  * Per-group CPU affinity for the wifi8 extended IRQ groups.
  *

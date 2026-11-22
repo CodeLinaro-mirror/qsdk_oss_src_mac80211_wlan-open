@@ -1857,11 +1857,20 @@ static void ath12k_core_dump_mem_profile_info(struct ath12k_base *ab)
 		    cfg->dp_params.tx_compl_ring_size[4],
 		    cfg->monitor_support);
 
+#ifdef CPTCFG_QCN_EXTN
+	ath12k_info(ab,
+		    "mem_params: cfr=%u spectral=%u wifi_radar=%u tx_mon=%u\n",
+		    cfg->cfr_support,
+		    cfg->spectral_support,
+		    cfg->wifi_radar_support,
+		    cfg->tx_monitor_support);
+#else
 	ath12k_info(ab,
 		    "mem_params: cfr=%u spectral=%u tx_mon=%u\n",
 		    cfg->cfr_support,
 		    cfg->spectral_support,
 		    cfg->tx_monitor_support);
+#endif
 
 	ath12k_info(ab,
 		    "mem_params: dp_num_clients_max=%u dp_mon_status_buf=%u\n",

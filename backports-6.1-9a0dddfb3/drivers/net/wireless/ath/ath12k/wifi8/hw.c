@@ -669,6 +669,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -817,6 +823,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -961,6 +973,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -1106,6 +1124,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -2399,6 +2423,9 @@ ath12k_mem_profile_based_param_wifi8[] = {
 		.monitor_support		= true,
 		.cfr_support			= true,
 		.spectral_support		= true,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support		= true,
+#endif
 		.tx_monitor_support		= true,
 		.dp_params = {
 			.rxdma_buf_ring_size		= 8192,
@@ -2444,6 +2471,9 @@ ath12k_mem_profile_based_param_wifi8[] = {
 		.monitor_support		= true,
 		.cfr_support			= true,
 		.spectral_support		= true,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support		= true,
+#endif
 		.tx_monitor_support		= true,
 		.dp_params = {
 			.rxdma_buf_ring_size		= 8192,
@@ -2489,6 +2519,9 @@ ath12k_mem_profile_based_param_wifi8[] = {
 		.monitor_support		= true,
 		.cfr_support			= false,
 		.spectral_support		= false,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support		= false,
+#endif
 		.tx_monitor_support		= false,
 		.dp_params = {
 			.rxdma_buf_ring_size		= 2048,
