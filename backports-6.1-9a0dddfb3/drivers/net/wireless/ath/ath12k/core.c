@@ -6055,7 +6055,6 @@ static void ath12k_recovery_dfs_cac_invalidate(struct ath12k *ar,
 
 int ath12k_recovery_reconfig(struct ath12k_base *ab)
 {
-	struct ath12k_link_vif *cac_arvif;
 	struct ath12k *ar = NULL;
 	struct ath12k_pdev *pdev;
 	struct ath12k_link_vif *arvif, *tmp;
@@ -6263,47 +6262,6 @@ skip_link_info:
 	}
 	ab->recovery_start = false;
 	ath12k_info(ab, "Mode %d recovery completed\n", ag->recovery_mode - 1);
-
-	/* Invalidate stale DFS CAC-done state so the upper layer re-runs CAC.
-	 * Applies to all recovery modes: in every mode the FW radar detector was
-	 * offline during the assert and any prior NL80211_DFS_AVAILABLE state is
-	 * no longer valid. Iterate all group devices so MLO partner radios are
-	 * also covered.
-	 */
-	for (i = 0; i < ag->num_devices; i++) {
-		partner_ab = ag->ab[i];
-		if (!partner_ab || partner_ab->is_bypassed)
-			continue;
-		for (j = 0; j < partner_ab->num_radios; j++) {
-			pdev = &partner_ab->pdevs[j];
-			ar = pdev->ar;
-			if (!ar)
-				continue;
-			if (!ar->mac.sbands[NL80211_BAND_5GHZ].n_channels)
-				continue;
-			/* CAC invalidation is radio-scoped. Select one eligible VIF
-			 * as the representative for this radio's channel context.
-			 */
-			cac_arvif = NULL;
-			list_for_each_entry_safe_reverse(arvif, tmp, &ar->arvifs, list) {
-				if (!arvif->ahvif)
-					continue;
-				if (ath12k_mac_is_bridge_vdev(arvif))
-					continue;
-				if (arvif->ahvif->vdev_type == WMI_VDEV_TYPE_STA) {
-					if (!ar->ah->hw->wiphy->sta_dfs_en ||
-					    ar->ab->dfs_region != ATH12K_DFS_REG_ETSI)
-						continue;
-				} else if (arvif->ahvif->vdev_type != WMI_VDEV_TYPE_AP) {
-					continue;
-				}
-				cac_arvif = arvif;
-				break;
-			}
-			if (cac_arvif)
-				ath12k_recovery_dfs_cac_invalidate(ar, cac_arvif);
-		}
-	}
 
 	ath12k_mac_reconfig_complete(ah->hw, IEEE80211_RECONFIG_TYPE_RESTART);
 	wiphy_unlock(ah->hw->wiphy);
@@ -6614,8 +6572,8 @@ static void ath12k_core_reset(struct work_struct *work)
 	struct ath12k_hw_group *ag = ab->ag;
 	struct ath12k_hw *ah;
 	struct ath12k *ar;
-	struct ath12k_link_vif *arvif;
-	int reset_count, fail_cont_count, i;
+	struct ath12k_link_vif *arvif, *tmp, *cac_arvif;
+	int reset_count, fail_cont_count, i, j;
 	long time_left;
 
 	if (ag->wsi_remap_in_progress) {
@@ -6670,6 +6628,33 @@ static void ath12k_core_reset(struct work_struct *work)
 	if (ab->fw_recovery_support)
 		ath12k_info(ab, "Recovery is initiated with Mode%d\n",
 				ag->recovery_mode - 1);
+	if (ab->fw_recovery_support) {
+		for (j = 0; j < ab->num_radios; j++) {
+			ar = ab->pdevs[j].ar;
+			if (!ar || !ar->ah || !ar->ah->hw ||
+			    !ar->mac.sbands[NL80211_BAND_5GHZ].n_channels)
+				continue;
+
+			wiphy_lock(ar->ah->hw->wiphy);
+			cac_arvif = NULL;
+			list_for_each_entry_safe_reverse(arvif, tmp, &ar->arvifs, list) {
+				if (!arvif->ahvif || ath12k_mac_is_bridge_vdev(arvif))
+					continue;
+				if (arvif->ahvif->vdev_type == WMI_VDEV_TYPE_STA) {
+					if (!ar->ah->hw->wiphy->sta_dfs_en ||
+					    ar->ab->dfs_region != ATH12K_DFS_REG_ETSI)
+						continue;
+				} else if (arvif->ahvif->vdev_type != WMI_VDEV_TYPE_AP) {
+					continue;
+				}
+				cac_arvif = arvif;
+				break;
+			}
+			if (cac_arvif)
+				ath12k_recovery_dfs_cac_invalidate(ar, cac_arvif);
+			wiphy_unlock(ar->ah->hw->wiphy);
+		}
+	}
 
 	/* Send vendor event to notify userspace about assert has occurred */
 #ifdef CPTCFG_QCN_EXTN
