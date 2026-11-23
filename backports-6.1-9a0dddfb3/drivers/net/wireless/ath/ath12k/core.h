@@ -2435,14 +2435,14 @@ struct ath12k {
 
 	unsigned long dev_flags;
 	unsigned int filter_flags;
-	u32 min_tx_power;
-	u32 max_tx_power;
-	u32 txpower_limit_2g;
-	u32 txpower_limit_5g;
-	u32 txpower_limit_6g;
+	s32 min_tx_power;
+	s32 max_tx_power;
+	s32 txpower_limit_2g;
+	s32 txpower_limit_5g;
+	s32 txpower_limit_6g;
 	u32 txpower_scale;
 	u32 power_scale;
-	u32 chan_tx_pwr;
+	s32 chan_tx_pwr;
 	u32 rts_threshold;
 #ifdef CPTCFG_QCN_EXTN
 	u8 muedca_mode;
@@ -3681,7 +3681,7 @@ struct ath12k_fw_stats_pdev {
 	u32 rx_clear_count;
 	u32 cycle_count;
 	u32 phy_err_count;
-	u32 chan_tx_power;
+	s32 chan_tx_power;
 	u32 ack_rx_bad;
 	u32 rts_bad;
 	u32 rts_good;

@@ -1669,8 +1669,8 @@ static void ath12k_pdev_caps_update(struct ath12k *ar)
 {
 	struct ath12k_base *ab = ar->ab;
 
-	ar->max_tx_power = ab->target_caps.hw_max_tx_power;
-	ar->min_tx_power = ab->target_caps.hw_min_tx_power;
+	ar->max_tx_power = (s32)ab->target_caps.hw_max_tx_power;
+	ar->min_tx_power = (s32)ab->target_caps.hw_min_tx_power;
 
 	ar->txpower_limit_2g = ar->max_tx_power;
 	ar->txpower_limit_5g = ar->max_tx_power;
@@ -1682,34 +1682,38 @@ static int ath12k_mac_txpower_recalc(struct ath12k *ar)
 {
 	struct ath12k_pdev *pdev = ar->pdev;
 	struct ath12k_link_vif *arvif;
-	int ret, txpower = -1;
+	s32 txpower = S32_MIN;
 	u32 param;
+	int ret;
 
 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
 
 	list_for_each_entry(arvif, &ar->arvifs, list) {
-		if (arvif->txpower <= 0)
+		if (arvif->txpower == INT_MIN)
 			continue;
 
-		if (txpower == -1)
+		if (txpower == S32_MIN)
 			txpower = arvif->txpower;
 		else
 			txpower = min(txpower, arvif->txpower);
 	}
 
-	if (txpower == -1)
+	if (txpower == S32_MIN)
 		return 0;
 
-	/* txpwr is set as 2 units per dBm in FW*/
-	txpower = min_t(u32, max_t(u32, ar->min_tx_power, txpower),
-			ar->max_tx_power) * 2;
-
+	/*
+	 * Currently FW always reports ar->min_tx_power as zero. Using it as
+	 * the minimum limit would incorrectly clamp negative TX power values
+	 * to zero. Apply only the maximum limit until FW corrects the
+	 * minimum TX power value. txpwr is set as 2 units per dBm in FW.
+	 */
+	txpower = min_t(s32, txpower, ar->max_tx_power) * 2;
 	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L2,
 			 "txpower to set in hw %d\n", txpower / 2);
 
 	if ((pdev->cap.supported_bands & WMI_HOST_WLAN_2GHZ_CAP) &&
 	    ar->txpower_limit_2g != txpower) {
-		param = WMI_PDEV_PARAM_TXPOWER_LIMIT2G;
+		param = WMI_PDEV_PARAM_SIGNED_TXPOWER_2G;
 		ret = ath12k_wmi_pdev_set_param(ar, param,
 						txpower, ar->pdev->pdev_id);
 		if (ret)
@@ -1719,7 +1723,7 @@ static int ath12k_mac_txpower_recalc(struct ath12k *ar)
 
 	if ((pdev->cap.supported_bands & WMI_HOST_WLAN_5GHZ_CAP) &&
 	    ar->txpower_limit_5g != txpower) {
-		param = WMI_PDEV_PARAM_TXPOWER_LIMIT5G;
+		param = WMI_PDEV_PARAM_SIGNED_TXPOWER_5G;
 		ret = ath12k_wmi_pdev_set_param(ar, param,
 						txpower, ar->pdev->pdev_id);
 		if (ret)
@@ -1728,8 +1732,8 @@ static int ath12k_mac_txpower_recalc(struct ath12k *ar)
 	}
 
 	if ((ar->ah->hw->wiphy->bands[NL80211_BAND_6GHZ]) &&
-		ar->txpower_limit_6g != txpower) {
-		param = WMI_PDEV_PARAM_TXPOWER_LIMIT5G;
+	    ar->txpower_limit_6g != txpower) {
+		param = WMI_PDEV_PARAM_SIGNED_TXPOWER_5G;
 		ret = ath12k_wmi_pdev_set_param(ar, param,
 						txpower, ar->pdev->pdev_id);
 		if (ret)
