@@ -116,7 +116,9 @@ ath12k_wifi8_hal_mon_get_rtt_info(const void *tlv_data, u16 tlv_len,
 	cfr->agc_gain_info1 |=
 		u32_get_bits(info, HAL_PHYRX_LOCATION_GAIN_CHAIN3_MASK) << 16;
 
-	cfr->agc_gain_info2 = 0;
+	info = __le32_to_cpu(rtt_info->info8);
+	cfr->agc_gain_info2 =
+		u32_get_bits(info, HAL_PHYRX_LOCATION_GAIN_CHAIN4_MASK);
 	cfr->agc_gain_info3 = 0;
 }
 
