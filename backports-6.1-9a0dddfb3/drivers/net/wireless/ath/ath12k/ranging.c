@@ -635,8 +635,7 @@ int ath12k_pasn_fw_peer_delete(struct ath12k_link_vif *arvif,
 			}
 		}
 
-		ret = ath12k_wmi_send_peer_delete_cmd(ar, peer_addr,
-						      arvif->vdev_id, 0, false);
+		ret = ath12k_wmi_send_peer_delete_cmd(arvif, peer_addr, 0, false);
 		if (ret) {
 			ath12k_warn(ar->ab,
 				    "failed to delete RTT PASN fw peer %pM vdev %u: %d\n",
