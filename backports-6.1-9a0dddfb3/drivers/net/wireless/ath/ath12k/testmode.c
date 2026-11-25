@@ -273,10 +273,8 @@ static int ath12k_tm_cmd_get_version(struct ath12k *ar, struct nlattr *tb[])
 		   ATH_TESTMODE_VERSION_MAJOR,
 		   ATH_TESTMODE_VERSION_MINOR);
 
-	spin_lock_bh(&ar->data_lock);
 	skb = cfg80211_testmode_alloc_reply_skb(ar->ah->hw->wiphy,
 						2 * nla_total_size(sizeof(u32)));
-	spin_unlock_bh(&ar->data_lock);
 
 	if (!skb)
 		return -ENOMEM;
