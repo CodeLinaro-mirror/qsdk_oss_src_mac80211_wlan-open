@@ -2992,7 +2992,6 @@ static void ath12k_mac_dp_peer_cleanup_cb(struct ath12k_pdev_dp *dp_pdev,
 			list_del(&dp_peer->list);
 			list_add(&dp_peer->list, &ctx->dp_peers);
 			spin_unlock_bh(&dp_hw->peer_list_lock);
-			ath12k_dp_arch_peer_release(dp, &dp_peer->refcount);
 		}
 	}
 
@@ -3061,6 +3060,8 @@ void ath12k_dp_peer_cleanup_all(struct ath12k *ar)
 				kfree(dp_peer->qos);
 				kfree(dp_peer);
 			}
+		} else {
+			ath12k_dp_arch_peer_release(dp, &dp_peer->refcount);
 		}
 	}
 }
