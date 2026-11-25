@@ -2664,6 +2664,8 @@ struct ath12k {
 	bool awgn_intf_handling_in_prog;
 
 	struct completion mvr_complete;
+	/* Firmware status from the latest MVR response. */
+	enum wmi_vdev_start_resp_status_code last_wmi_mvr_status;
 	bool twt_enabled;
 	struct wmi_rssi_dbm_conv_offsets rssi_offsets;
 	/* Cached from WMI_SERVICE_RSSI_LINEARITY_AND_THERM_CORRECTIONS service bit.

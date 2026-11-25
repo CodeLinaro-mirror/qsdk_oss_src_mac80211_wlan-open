@@ -1303,7 +1303,8 @@ void ath12k_mvr_ch_switch_notify_work(struct work_struct *work)
 }
 
 static void ath12k_wmi_process_mvr_event(struct ath12k_base *ab, u32 *vdev_id_bm,
-					 u32 num_vdev_bm)
+					 u32 num_vdev_bm,
+					 enum wmi_vdev_start_resp_status_code status)
 {
 	struct ath12k *ar = NULL;
 	struct ath12k_link_vif *arvif = NULL;
@@ -1347,12 +1348,16 @@ static void ath12k_wmi_process_mvr_event(struct ath12k_base *ab, u32 *vdev_id_bm
 	if (arvif)
 		ar = arvif->ar;
 
+	if (ar)
+		ar->last_wmi_mvr_status = status;
+
 	mvr_resp_time_us = ath12k_get_timestamp_in_us();
 
 	if (ar)
 		complete(&ar->mvr_complete);
 	else
 		return; /* Skip channel change stats */
+
 
 	/* Last channel switch time */
 	switch_time_us = mvr_resp_time_us -
@@ -1414,15 +1419,12 @@ static int ath12k_wmi_tlv_mvr_event_parse(struct ath12k_base *ab,
 	switch(tag) {
 	case WMI_TAG_MULTIPLE_VDEV_RESTART_RESPONSE_EVENT:
 		fixed_param = (struct wmi_pdev_mvr_resp_event_fixed_param *)ptr;
-
-		if (fixed_param->status) {
-			ath12k_warn(ab, "wmi mvr resp event status %u\n",
-				    fixed_param->status);
-			return -EINVAL;
-		}
-
 		memcpy(&parse->fixed_param, fixed_param,
 		       sizeof(struct wmi_pdev_mvr_resp_event_fixed_param));
+
+		if (fixed_param->status)
+			ath12k_warn(ab, "wmi mvr resp event status %u\n",
+				    fixed_param->status);
 		break;
 	case WMI_TAG_ARRAY_UINT32:
 		if ((len > WMI_MVR_RESP_VDEV_BM_MAX_LEN_BYTES) || (len == 0)) {
@@ -1456,10 +1458,8 @@ static void ath12k_wmi_event_mvr_response(struct ath12k_base *ab,
 		return;
 	}
 
-	ath12k_dbg(ab, ATH12K_DBG_WMI, "wmi mvr resp for pdev %d\n",
-		   parse.fixed_param.pdev_id);
-
-	ath12k_wmi_process_mvr_event(ab, parse.vdev_id_bm, parse.num_vdevs_bm);
+	ath12k_wmi_process_mvr_event(ab, parse.vdev_id_bm, parse.num_vdevs_bm,
+				     parse.fixed_param.status);
 }
 
 static int
