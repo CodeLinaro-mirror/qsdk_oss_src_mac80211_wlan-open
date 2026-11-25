@@ -805,7 +805,6 @@ static int ath12k_spectral_nl80211_bw_to_wmi_chwidth(enum nl80211_chan_width bw)
 		return -1;
 	}
 }
-
 /* Calculate the center frequency of the bandwidth segment that contains
  * the input 20MHz channel frequency.
  * For agile spectral scan, the input frequency is a 20MHz channel center,
@@ -1444,14 +1443,33 @@ int ath12k_spectral_configure_scan_params(struct ath12k *ar,
 	if (mode == SPECTRAL_SCAN_MODE_AGILE) {
 		int wmi_bw;
 		u32 center_freq1, center_freq2;
+		enum nl80211_chan_width bandwidth;
+		struct cfg80211_chan_def *chandef = &arvif->chanctx.def;
 
 		param.scan_mode = ATH12K_WMI_SPECTRAL_SCAN_MODE_AGILE;
+
+		/* If bandwidth is not explicitly set, use the
+		 * operating channel bandwidth as default for agile scan.
+		 * Get it directly from the channel context, not from cached
+		 * ar->spectral.ch_width which is only updated when normal
+		 * spectral scan runs.
+		 */
+		if (p->bandwidth == 0 || p->bandwidth >= NL80211_CHAN_WIDTH_320 + 1) {
+			if (!chandef->chan) {
+				ath12k_warn(ar->ab,
+					    "spectral agile: no channel ctx\n");
+				return -EINVAL;
+			}
+			bandwidth = chandef->width;
+		} else {
+			bandwidth = p->bandwidth;
+		}
 
 		/* Calculate the actual center frequency of the bandwidth segment
 		 * that contains the input 20MHz channel frequency.
 		 */
 		center_freq1 = ath12k_spectral_calculate_center_freq(
-						p->frequency, p->bandwidth);
+						p->frequency, bandwidth);
 		param.scan_center_freq1 = center_freq1;
 
 		/* For frequency2, do the same calculation if it's non-zero
@@ -1459,13 +1477,13 @@ int ath12k_spectral_configure_scan_params(struct ath12k *ar,
 		 */
 		if (p->frequency2) {
 			center_freq2 = ath12k_spectral_calculate_center_freq(
-						p->frequency2, p->bandwidth);
+						p->frequency2, bandwidth);
 			param.scan_center_freq2 = center_freq2;
 		} else {
 			param.scan_center_freq2 = 0;
 		}
 
-		wmi_bw = ath12k_spectral_nl80211_bw_to_wmi_chwidth(p->bandwidth);
+		wmi_bw = ath12k_spectral_nl80211_bw_to_wmi_chwidth(bandwidth);
 		if (wmi_bw < 0) {
 			ath12k_warn(ar->ab,
 				    "spectral: unsupported agile BW %u\n",
@@ -1473,6 +1491,7 @@ int ath12k_spectral_configure_scan_params(struct ath12k *ar,
 			return -EINVAL;
 		}
 		param.scan_chan_width = wmi_bw;
+
 		/* scan_chan_freq: always 0 for agile mode — firmware does not
 		 * use this field for agile and silently drops DMA if it is set.
 		 */
