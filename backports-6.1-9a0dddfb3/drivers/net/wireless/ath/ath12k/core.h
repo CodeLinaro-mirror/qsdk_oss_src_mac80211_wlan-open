@@ -2723,6 +2723,9 @@ struct ath12k {
 	struct ath12k_extn ar_extn;
 #endif /* CPTCFG_QCN_EXTN */
 	struct ath12k_rtt_capab rtt_capab;
+	bool i2r_lmr_feedback_policy;
+	u32 i2r_lmr_security_config;
+	bool i2r_lmr_security_config_valid;
 	struct completion delete_all_peer_done;
 	struct wmi_vdev_host_tsf_arg tsf_report;
 	struct completion tsf_report_done;

@@ -4209,6 +4209,8 @@ void ath12k_core_per_hw_clear_recovery_flags(struct ath12k_hw *ah)
 		ath12k_rtt_reconfig_responder_role(ar);
 		/* Re-apply RTT initiator role after FW recovery */
 		ath12k_rtt_reconfig_initiator_role(ar);
+		/* Re-apply 11az security configuration after FW recovery */
+		ath12k_rtt_reconfig_i2r_lmr_security(ar);
 
 #ifdef CPTCFG_QCN_EXTN
 		/* Re-config extn parameters after recovery */

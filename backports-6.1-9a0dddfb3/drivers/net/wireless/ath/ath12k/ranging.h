@@ -38,6 +38,8 @@
 #define ATH12K_EXT_CAPA_11AZ_RANGING_IDX		11
 #define ATH12K_EXT_CAPA12_NTB_RANGING_RESPONDER	BIT(2)
 #define ATH12K_EXT_CAPA12_TB_RANGING_RESPONDER		BIT(3)
+#define ATH12K_EXT_CAPA_I2R_LMR_FEEDBACK_IDX		12
+#define ATH12K_EXT_CAPA13_I2R_LMR_FEEDBACK_POLICY	BIT(1)
 
 struct ath12k;
 struct ath12k_base;
@@ -50,6 +52,7 @@ void ath12k_mac_cleanup_iftype_11az_ranging(struct ath12k_hw *ah);
 void ath12k_mac_set_ranging_ext_features(struct wiphy *wiphy, struct ath12k *ar);
 void ath12k_rtt_reconfig_responder_role(struct ath12k *ar);
 void ath12k_rtt_reconfig_initiator_role(struct ath12k *ar);
+void ath12k_rtt_reconfig_i2r_lmr_security(struct ath12k *ar);
 
 struct ath12k_rtt_pasn_peer;
 struct ath12k_link_vif;
