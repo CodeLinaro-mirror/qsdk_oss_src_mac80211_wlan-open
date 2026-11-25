@@ -22410,6 +22410,7 @@ ath12k_mac_assign_vif_to_vdev(struct ieee80211_hw *hw,
 	struct ath12k_base *ab;
 	u8 link_id = arvif->link_id, scan_link;
 	unsigned long scan_link_map;
+	bool scan_on_ar;
 	int ret = 0;
 
 	lockdep_assert_wiphy(hw->wiphy);
@@ -22433,22 +22434,54 @@ ath12k_mac_assign_vif_to_vdev(struct ieee80211_hw *hw,
 		scan_link_map = ahvif->links_map & ATH12K_SCAN_LINKS_MASK;
 		for_each_set_bit(scan_link, &scan_link_map, ATH12K_NUM_MAX_LINKS) {
 			scan_arvif = wiphy_dereference(hw->wiphy, ahvif->link[scan_link]);
-			if ((scan_arvif && scan_arvif->ar == ar) ||
-			    ar->scan.arvif == arvif) {
-				if (arvif->is_started) {
-					ret = ath12k_mac_vdev_stop(arvif);
+			scan_on_ar = scan_arvif && scan_arvif->ar == ar;
+			if (scan_on_ar && !is_bridge_vdev) {
+				spin_lock_bh(&ar->data_lock);
+				if (ar->scan.arvif == scan_arvif &&
+				    ar->scan.state == ATH12K_SCAN_RUNNING) {
+					spin_unlock_bh(&ar->data_lock);
+					cancel_delayed_work(&ar->scan.timeout);
+					ath12k_scan_abort(ar);
+				} else {
+					spin_unlock_bh(&ar->data_lock);
+				}
+
+				spin_lock_bh(&ar->data_lock);
+				if (ar->scan.arvif == scan_arvif)
+					ar->scan.arvif = NULL;
+				spin_unlock_bh(&ar->data_lock);
+
+				if (scan_arvif->is_started) {
+					ret = ath12k_mac_vdev_stop(scan_arvif);
 					if (ret) {
-						ath12k_warn(ar->ab, "failed to stop vdev %d: %d\n",
-							    arvif->vdev_id, ret);
+						ath12k_warn(ar->ab,
+							    "failed to stop scan vdev %d: %d\n",
+							    scan_arvif->vdev_id, ret);
+						wiphy_work_flush(hw->wiphy,
+								&ar->scan.vdev_clean_wk);
 						return NULL;
 					}
-					arvif->is_started = false;
+					scan_arvif->is_started = false;
+				}
+
+				wiphy_work_flush(hw->wiphy,
+						 &ar->scan.vdev_clean_wk);
+
+				if (scan_arvif->ar == ar) {
+					ath12k_mac_remove_link_interface(hw, scan_arvif);
+					ath12k_mac_unassign_link_vif(scan_arvif);
 				}
 			}
-			if (scan_arvif && scan_arvif->ar == ar && !is_bridge_vdev) {
-				ar->scan.arvif = NULL;
-				ath12k_mac_remove_link_interface(hw, scan_arvif);
-				ath12k_mac_unassign_link_vif(scan_arvif);
+
+			if ((scan_on_ar || ar->scan.arvif == arvif) &&
+			    arvif->is_started) {
+				ret = ath12k_mac_vdev_stop(arvif);
+				if (ret) {
+					ath12k_warn(ar->ab, "failed to stop vdev %d: %d\n",
+						    arvif->vdev_id, ret);
+					return NULL;
+				}
+				arvif->is_started = false;
 			}
 		}
 	}
