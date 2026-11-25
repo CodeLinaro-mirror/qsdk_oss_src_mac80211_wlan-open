@@ -6887,6 +6887,58 @@ out:
 }
 EXPORT_SYMBOL(ieee80211_get_unsol_bcast_probe_resp_tmpl);
 
+/**
+ * ieee80211_get_probe_resp_tmpl - get solicited probe response template skb
+ * @hw:      pointer obtained from ieee80211_alloc_hw()
+ * @vif:     &struct ieee80211_vif pointer from the add_interface callback
+ * @link_id: link for which the template is requested; 0 for non-MLO
+ *
+ * Returns an skb containing the cached probe response template stored in
+ * link->u.ap.probe_resp (populated via NL80211_ATTR_PROBE_RESP in
+ * NL80211_CMD_NEW_BEACON / NL80211_CMD_SET_BEACON). The DA field in the
+ * returned frame is zeroed; the driver selects the destination according
+ * to the AP policy and patches it to the SA of the incoming probe request
+ * when a directed response is required.
+ *
+ * The caller is responsible for freeing the returned skb.
+ * Returns NULL if no template is cached or on allocation failure.
+ */
+struct sk_buff *
+ieee80211_get_probe_resp_tmpl(struct ieee80211_hw *hw,
+			      struct ieee80211_vif *vif,
+			      unsigned int link_id)
+{
+	struct sk_buff *skb = NULL;
+	struct probe_resp *tmpl = NULL;
+	struct ieee80211_sub_if_data *sdata = vif_to_sdata(vif);
+	struct ieee80211_link_data *link;
+
+	if (sdata->vif.type != NL80211_IFTYPE_AP)
+		return NULL;
+
+	if (link_id >= IEEE80211_MLD_MAX_NUM_LINKS)
+		return NULL;
+
+	rcu_read_lock();
+	link = rcu_dereference(sdata->link[link_id]);
+	if (!link)
+		goto out;
+
+	tmpl = rcu_dereference(link->u.ap.probe_resp);
+	if (!tmpl)
+		goto out;
+
+	skb = dev_alloc_skb(sdata->local->hw.extra_tx_headroom + tmpl->len);
+	if (skb) {
+		skb_reserve(skb, sdata->local->hw.extra_tx_headroom);
+		skb_put_data(skb, tmpl->data, tmpl->len);
+	}
+out:
+	rcu_read_unlock();
+	return skb;
+}
+EXPORT_SYMBOL(ieee80211_get_probe_resp_tmpl);
+
 struct sk_buff *ieee80211_pspoll_get(struct ieee80211_hw *hw,
 				     struct ieee80211_vif *vif)
 {

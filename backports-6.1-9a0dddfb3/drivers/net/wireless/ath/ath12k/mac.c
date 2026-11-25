@@ -1669,8 +1669,8 @@ static void ath12k_pdev_caps_update(struct ath12k *ar)
 {
 	struct ath12k_base *ab = ar->ab;
 
-	ar->max_tx_power = ab->target_caps.hw_max_tx_power;
-	ar->min_tx_power = ab->target_caps.hw_min_tx_power;
+	ar->max_tx_power = (s32)ab->target_caps.hw_max_tx_power;
+	ar->min_tx_power = (s32)ab->target_caps.hw_min_tx_power;
 
 	ar->txpower_limit_2g = ar->max_tx_power;
 	ar->txpower_limit_5g = ar->max_tx_power;
@@ -1682,34 +1682,38 @@ static int ath12k_mac_txpower_recalc(struct ath12k *ar)
 {
 	struct ath12k_pdev *pdev = ar->pdev;
 	struct ath12k_link_vif *arvif;
-	int ret, txpower = -1;
+	s32 txpower = S32_MIN;
 	u32 param;
+	int ret;
 
 	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
 
 	list_for_each_entry(arvif, &ar->arvifs, list) {
-		if (arvif->txpower <= 0)
+		if (arvif->txpower == INT_MIN)
 			continue;
 
-		if (txpower == -1)
+		if (txpower == S32_MIN)
 			txpower = arvif->txpower;
 		else
 			txpower = min(txpower, arvif->txpower);
 	}
 
-	if (txpower == -1)
+	if (txpower == S32_MIN)
 		return 0;
 
-	/* txpwr is set as 2 units per dBm in FW*/
-	txpower = min_t(u32, max_t(u32, ar->min_tx_power, txpower),
-			ar->max_tx_power) * 2;
-
+	/*
+	 * Currently FW always reports ar->min_tx_power as zero. Using it as
+	 * the minimum limit would incorrectly clamp negative TX power values
+	 * to zero. Apply only the maximum limit until FW corrects the
+	 * minimum TX power value. txpwr is set as 2 units per dBm in FW.
+	 */
+	txpower = min_t(s32, txpower, ar->max_tx_power) * 2;
 	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L2,
 			 "txpower to set in hw %d\n", txpower / 2);
 
 	if ((pdev->cap.supported_bands & WMI_HOST_WLAN_2GHZ_CAP) &&
 	    ar->txpower_limit_2g != txpower) {
-		param = WMI_PDEV_PARAM_TXPOWER_LIMIT2G;
+		param = WMI_PDEV_PARAM_SIGNED_TXPOWER_2G;
 		ret = ath12k_wmi_pdev_set_param(ar, param,
 						txpower, ar->pdev->pdev_id);
 		if (ret)
@@ -1719,7 +1723,7 @@ static int ath12k_mac_txpower_recalc(struct ath12k *ar)
 
 	if ((pdev->cap.supported_bands & WMI_HOST_WLAN_5GHZ_CAP) &&
 	    ar->txpower_limit_5g != txpower) {
-		param = WMI_PDEV_PARAM_TXPOWER_LIMIT5G;
+		param = WMI_PDEV_PARAM_SIGNED_TXPOWER_5G;
 		ret = ath12k_wmi_pdev_set_param(ar, param,
 						txpower, ar->pdev->pdev_id);
 		if (ret)
@@ -1728,8 +1732,8 @@ static int ath12k_mac_txpower_recalc(struct ath12k *ar)
 	}
 
 	if ((ar->ah->hw->wiphy->bands[NL80211_BAND_6GHZ]) &&
-		ar->txpower_limit_6g != txpower) {
-		param = WMI_PDEV_PARAM_TXPOWER_LIMIT5G;
+	    ar->txpower_limit_6g != txpower) {
+		param = WMI_PDEV_PARAM_SIGNED_TXPOWER_5G;
 		ret = ath12k_wmi_pdev_set_param(ar, param,
 						txpower, ar->pdev->pdev_id);
 		if (ret)
@@ -7882,6 +7886,15 @@ static void ath12k_mac_remove_link_interface(struct ieee80211_hw *hw,
 	ath12k_mac_remove_link_interface_extn(arvif);
 #endif /* CPTCFG_QCN_EXTN */
 
+	/* Free cached probe response template if present */
+	spin_lock_bh(&ar->data_lock);
+	dev_kfree_skb(arvif->probe_resp_tmpl);
+	arvif->probe_resp_tmpl = NULL;
+	spin_unlock_bh(&ar->data_lock);
+	ath12k_info(ar->ab,
+		    "mac vdev %d probe resp template freed on removal\n",
+		    arvif->vdev_id);
+
 	ath12k_debugfs_remove_interface(arvif);
 	ret = ath12k_mac_vdev_delete(ar, arvif);
 	if (ret)
@@ -8231,6 +8244,56 @@ ath12k_mac_op_change_vif_links(struct ieee80211_hw *hw,
 	return 0;
 }
 EXPORT_SYMBOL(ath12k_mac_op_change_vif_links);
+
+/**
+ * ath12k_mac_update_probe_resp_tmpl - cache solicited probe response template
+ * @arvif: link vif for the AP
+ *
+ * Called when BSS_CHANGED_AP_PROBE_RESP fires. Fetches the probe response
+ * template stored by mac80211 in link->u.ap.probe_resp (populated via
+ * NL80211_ATTR_PROBE_RESP in NL80211_CMD_SET_BEACON) and caches a copy in
+ * arvif->probe_resp_tmpl under ar->data_lock.
+ *
+ * The template supplied by hostapd has a zeroed DA field. mac80211
+ * preserves the template bytes. ath12k_probe_req_use_tmpl() selects the
+ * destination from the current channel and hidden-SSID state and patches
+ * the DA at TX time.
+ *
+ * Context: wiphy mutex must be held by the caller. Both callers
+ * (bss_info_changed and remove_link_interface) are mac80211 callbacks
+ * that always run with the wiphy mutex held, so they are mutually
+ * exclusive. ar->data_lock additionally serialises the pointer swap
+ * against the BH RX fast-path (ath12k_probe_req_use_tmpl).
+ */
+static void
+ath12k_mac_update_probe_resp_tmpl(struct ath12k_link_vif *arvif)
+{
+	struct ath12k *ar = arvif->ar;
+	struct ieee80211_hw *hw = ath12k_ar_to_hw(ar);
+	struct ieee80211_vif *vif = ath12k_ahvif_to_vif(arvif->ahvif);
+	struct sk_buff *tmpl, *old;
+
+	lockdep_assert_wiphy(ath12k_ar_to_hw(ar)->wiphy);
+
+	if (arvif->ahvif->vdev_type != WMI_VDEV_TYPE_AP)
+		return;
+
+	/* Fetch a fresh skb copy from mac80211's cached template */
+	tmpl = ieee80211_get_probe_resp_tmpl(hw, vif, arvif->link_id);
+
+	spin_lock_bh(&ar->data_lock);
+	old = arvif->probe_resp_tmpl;
+	arvif->probe_resp_tmpl = tmpl;
+	spin_unlock_bh(&ar->data_lock);
+
+	dev_kfree_skb(old);
+
+	ath12k_info(ar->ab,
+		    "vdev %d link %d bssid %pM prb_rsp tmpl %s len %u bytes\n",
+		    arvif->vdev_id, arvif->link_id, arvif->bssid,
+		    tmpl ? "updated" : "cleared",
+		    tmpl ? tmpl->len : 0u);
+}
 
 static int ath12k_mac_fils_discovery(struct ath12k_link_vif *arvif,
 				     struct ieee80211_bss_conf *info)
@@ -11205,7 +11268,9 @@ skip_pending_tx_vdev_up:
 		ahvif->u.ap.ssid_len = vif->cfg.ssid_len;
 		if (vif->cfg.ssid_len)
 			memcpy(ahvif->u.ap.ssid, vif->cfg.ssid, vif->cfg.ssid_len);
+		spin_lock_bh(&ar->data_lock);
 		ahvif->u.ap.hidden_ssid = info->hidden_ssid;
+		spin_unlock_bh(&ar->data_lock);
 	}
 
 	if (changed & BSS_CHANGED_BSSID && !is_zero_ether_addr(info->bssid))
@@ -11523,6 +11588,13 @@ skip_pending_tx_vdev_up:
 			ath12k_mac_sta_bss_color_collision_config(ar,
 								  arvif);
 		}
+	}
+
+	if (changed & BSS_CHANGED_AP_PROBE_RESP) {
+		ath12k_info(ar->ab,
+			    "vdev %d BSS_CHANGED_AP_PROBE_RESP received\n",
+			    arvif->vdev_id);
+		ath12k_mac_update_probe_resp_tmpl(arvif);
 	}
 
 	if (changed & BSS_CHANGED_FILS_DISCOVERY ||
@@ -25905,7 +25977,8 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 			    ar->radio_idx,
 			    arg.vdev_id, restart ? "restart" : "start", ret);
 #ifdef CPTCFG_QCN_EXTN
-		if (chandef && ar->last_wmi_vdev_start_status ==
+		if (chandef && !ath12k_mac_is_bridge_vdev(arvif) &&
+		    ar->last_wmi_vdev_start_status ==
 		    WMI_VDEV_START_RESPONSE_DFS_VIOLATION)
 			ath12k_mac_dfs_violation_recovery_extn(arvif, ctx);
 		else
@@ -26850,6 +26923,7 @@ ath12k_mac_update_vif_chan_mvr(struct ath12k *ar,
 	}
 
 	reinit_completion(&ar->mvr_complete);
+	ar->last_wmi_mvr_status = WMI_VDEV_START_RESPONSE_STATUS_SUCCESS;
 
 	ret = ath12k_mac_multi_vdev_restart(ar, chandef, vdev_ids, n_vdevs,
 					    vifs[0].new_ctx->radar_enabled,
@@ -26864,7 +26938,11 @@ ath12k_mac_update_vif_chan_mvr(struct ath12k *ar,
 	if (!ath12k_scan_radio_supported(ar->pdev)) {
 		time_left = wait_for_completion_timeout(&ar->mvr_complete,
 							WMI_MVR_CMD_TIMEOUT_HZ);
-		if (!time_left) {
+		if (!time_left ||
+		    (ar->last_wmi_mvr_status !=
+		     WMI_VDEV_START_RESPONSE_STATUS_SUCCESS &&
+		     ar->last_wmi_mvr_status !=
+		     WMI_VDEV_START_RESPONSE_DFS_VIOLATION)) {
 			spin_lock_bh(&ar->data_lock);
 			ar->chanctx_switch_stats.mvr_timeout_count++;
 			spin_unlock_bh(&ar->data_lock);
@@ -26878,6 +26956,33 @@ ath12k_mac_update_vif_chan_mvr(struct ath12k *ar,
 							  n_vifs);
 		}
 	}
+
+#ifdef CPTCFG_QCN_EXTN
+	if (ar->last_wmi_mvr_status == WMI_VDEV_START_RESPONSE_DFS_VIOLATION) {
+		struct ath12k_link_vif *recovery_arvif = NULL;
+
+		for (i = 0; i < n_vdevs; i++) {
+			arvif = ath12k_mac_get_arvif_by_vdev_id(ab, vdev_ids[i]);
+			if (!arvif || ath12k_mac_is_bridge_vdev(arvif))
+				continue;
+
+			if (!recovery_arvif) {
+				recovery_arvif = arvif;
+				break;
+			}
+		}
+
+		if (recovery_arvif) {
+			ath12k_warn(ab,
+				    "[radio_idx : %u] mac mvr dfs violation on freq %u, triggering recovery\n",
+				    ar->radio_idx, chandef->chan->center_freq);
+			ath12k_mac_dfs_violation_recovery_extn(recovery_arvif,
+							       vifs[0].new_ctx);
+		}
+
+		goto out;
+	}
+#endif
 
 	unsigned long bitmap[] = { BITMAP_FROM_U64(tx_vif_bitmap) };
 
@@ -33446,6 +33551,13 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
 		    }
 		}
 	}
+
+#ifdef CPTCFG_QCN_EXTN
+	if (ar->ab->cfg_ctx &&
+	    ath12k_cfg_get(ar->ab, ATH12K_CFG_PROBE_RESP_TMPL_ENABLE))
+		wiphy_ext_feature_set(wiphy,
+				      NL80211_EXT_FEATURE_PROBE_RESP_TMPL_OFFLOAD);
+#endif
 
 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_PUNCT);
 	wiphy_ext_feature_set(wiphy, NL80211_EXT_FEATURE_SET_SCAN_DWELL);

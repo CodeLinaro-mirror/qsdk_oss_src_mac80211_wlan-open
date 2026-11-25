@@ -4209,6 +4209,8 @@ void ath12k_core_per_hw_clear_recovery_flags(struct ath12k_hw *ah)
 		ath12k_rtt_reconfig_responder_role(ar);
 		/* Re-apply RTT initiator role after FW recovery */
 		ath12k_rtt_reconfig_initiator_role(ar);
+		/* Re-apply 11az security configuration after FW recovery */
+		ath12k_rtt_reconfig_i2r_lmr_security(ar);
 
 #ifdef CPTCFG_QCN_EXTN
 		/* Re-config extn parameters after recovery */
@@ -6674,6 +6676,17 @@ static void ath12k_core_reset(struct work_struct *work)
 	ath12k_vendor_send_event_all_radios(ab,
 				 QCA_NL80211_VENDOR_FW_RECOVERY_EVENT_FW_ASSERT);
 #endif /* CPTCFG_QCN_EXTN */
+
+#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
+	if (test_bit(ATH12K_FLAG_PPE_DS_ENABLED, &ab->dev_flags)) {
+		if (ab->dp->ppe.ppe_ops->ath12k_ppeds_fw_recovery_notifier) {
+			if (ab->dp->ppe.ppe_ops->ath12k_ppeds_fw_recovery_notifier(ab))
+				ath12k_warn(ab, "Recovery notifier Failed\n");
+		} else {
+			ath12k_warn(ab, "Recovery callback is not registered!\n");
+		}
+	}
+#endif
 
 	/* Sometimes the recovery will fail and then the next all recovery fail,
 	 * this is to avoid infinite recovery since it can not recovery success

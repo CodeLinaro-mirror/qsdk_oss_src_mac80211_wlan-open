@@ -1055,6 +1055,35 @@ int ath12k_wifi8_dp_ppeds_start(struct ath12k_base *ab)
 	return 0;
 }
 
+int ath12k_wifi8_dp_ppeds_fw_recovery_notifier(struct ath12k_base *ab)
+{
+	if (!ab->dp->ppe.nss_plugin_ops) {
+		ath12k_err(ab, "nss_plugin_ops not registered for device_id %d\n",
+			   ab->device_id);
+		return -EOPNOTSUPP;
+	}
+
+	if (!ab->dp->ppe.nss_plugin_ops->ds_fw_recovery_notifier) {
+		ath12k_err(ab, "ds_fw_recovery_notifier not registered for device_id %d\n",
+			   ab->device_id);
+		return -EOPNOTSUPP;
+	}
+
+	if (!ab->dp->ppe.nss_plugin_ops->ds_fw_recovery_notifier(
+						ab->dp->ppe.ds_node_id)) {
+		ath12k_err(ab,
+			   "PPEDS FW recovery notifier failed for device_id %d ds_node_id %d\n",
+			   ab->device_id, ab->dp->ppe.ds_node_id);
+		return -EINVAL;
+	}
+
+	ath12k_dbg(ab, ATH12K_DBG_PPE,
+		   "PPEDS FW recovery notifier success device_id %d ds_node_id %d ppeds_soc_idx %d\n",
+		   ab->device_id, ab->dp->ppe.ds_node_id, ab->dp->ppe.ppeds_soc_idx);
+	return 0;
+}
+EXPORT_SYMBOL(ath12k_wifi8_dp_ppeds_fw_recovery_notifier);
+
 void ath12k_wifi8_dp_ppeds_stop(struct ath12k_base *ab)
 {
 	struct ath12k_ppeds_napi *napi_ctxt = &ab->dp->ppe.ppeds_napi_ctxt;
@@ -1781,4 +1810,6 @@ struct ath12k_ppeds_arch_ops ath12k_wifi8_arch_ppeds_ops  = {
 				ath12k_wifi8_dp_ppeds_get_bank_lmac_id,
 	.ath12k_dp_ppeds_dump_srng_stats =
 				ath12k_wifi8_dp_ppeds_dump_srng_stats,
+	.ath12k_ppeds_fw_recovery_notifier =
+				ath12k_wifi8_dp_ppeds_fw_recovery_notifier,
 };

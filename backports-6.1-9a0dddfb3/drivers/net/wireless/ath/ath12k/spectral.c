@@ -29,6 +29,14 @@
 #define ATH12K_SPECTRAL_160MHZ                  160
 #define ATH12K_SPECTRAL_320MHZ                  320
 
+/* First and last operational channel center frequencies for each band */
+#define ATH12K_SPECTRAL_FIRST_CHAN_2GHZ		2412  // Channel 1
+#define ATH12K_SPECTRAL_LAST_CHAN_2GHZ		2484  // Channel 14
+#define ATH12K_SPECTRAL_FIRST_CHAN_5GHZ		5180  // Channel 36
+#define ATH12K_SPECTRAL_LAST_CHAN_5GHZ		5865  // Channel 173
+#define ATH12K_SPECTRAL_FIRST_CHAN_6GHZ		5955  // Channel 1 (6GHz)
+#define ATH12K_SPECTRAL_LAST_CHAN_6GHZ		7115  // Channel 233
+
 #define ATH12K_SPECTRAL_SIGNATURE               0xFA
 
 #define ATH12K_SPECTRAL_TAG_RADAR_SUMMARY	0x0
@@ -797,6 +805,136 @@ static int ath12k_spectral_nl80211_bw_to_wmi_chwidth(enum nl80211_chan_width bw)
 		return -1;
 	}
 }
+/* Calculate the center frequency of the bandwidth segment that contains
+ * the input 20MHz channel frequency.
+ * For agile spectral scan, the input frequency is a 20MHz channel center,
+ * and we need to find the center of the wider bandwidth (40/80/160/320 MHz)
+ * that includes this 20MHz channel.
+ */
+static u32 ath12k_spectral_calculate_center_freq(u32 pri20_freq,
+						  enum nl80211_chan_width bw)
+{
+	u32 bw_mhz;
+	u32 offset_from_start;
+	u32 segment_index;
+	u32 center_freq;
+	u32 band_start;
+	u32 channels_per_segment;
+	u32 segment_start;
+	u32 channel_spacing = 20;  /* MHz - used for all bands */
+
+	switch (bw) {
+	case NL80211_CHAN_WIDTH_20_NOHT:
+	case NL80211_CHAN_WIDTH_20:
+		return pri20_freq;
+	case NL80211_CHAN_WIDTH_40:
+		bw_mhz = 40;
+		break;
+	case NL80211_CHAN_WIDTH_80:
+		bw_mhz = 80;
+		break;
+	case NL80211_CHAN_WIDTH_160:
+		bw_mhz = 160;
+		break;
+	case NL80211_CHAN_WIDTH_320:
+		bw_mhz = 320;
+		break;
+	default:
+		return pri20_freq;
+	}
+
+	/* Calculate which segment the pri20_freq falls into.
+	 * 2.4GHz band: channels are at 2412, 2417, 2422, ... 2472, 2484
+	 *              (5 MHz spacing, but treated as 20 MHz for bandwidth calc)
+	 * 5GHz band: channels are at 5180, 5200, 5220, 5240, 5260, 5280, ...
+	 *            (20 MHz spacing)
+	 * 6GHz band: channels are at 5955, 5975, 5995, ...
+	 *            (20 MHz spacing)
+	 *
+	 * For 80MHz bandwidth (4 x 20MHz channels) in 5GHz:
+	 * Segment 0: [5180, 5200, 5220, 5240] center = 5210
+	 * Segment 1: [5260, 5280, 5300, 5320] center = 5290
+	 * Segment 2: [5500, 5520, 5540, 5560] center = 5530
+	 * etc.
+	 *
+	 * For 40MHz bandwidth (2 x 20MHz channels) in 2.4GHz:
+	 * Segment 0: [2412, 2432] center = 2422
+	 * Segment 1: [2437, 2457] center = 2447
+	 * etc.
+	 */
+
+	/* Determine band start based on frequency range */
+	if (pri20_freq >= ATH12K_SPECTRAL_FIRST_CHAN_6GHZ &&
+	    pri20_freq <= ATH12K_SPECTRAL_LAST_CHAN_6GHZ) {
+		/* 6GHz band: 5955-7115 MHz (Channels 1-233) */
+		band_start = ATH12K_SPECTRAL_FIRST_CHAN_6GHZ;
+	} else if (pri20_freq >= ATH12K_SPECTRAL_FIRST_CHAN_5GHZ &&
+		   pri20_freq <= ATH12K_SPECTRAL_LAST_CHAN_5GHZ) {
+		/* 5GHz band: 5180-5865 MHz (Channels 36-173) */
+		band_start = ATH12K_SPECTRAL_FIRST_CHAN_5GHZ;
+	} else if (pri20_freq >= ATH12K_SPECTRAL_FIRST_CHAN_2GHZ &&
+		   pri20_freq <= ATH12K_SPECTRAL_LAST_CHAN_2GHZ) {
+		/* 2.4GHz band: channels 1-14
+		 * Channel centers: 2412, 2417, 2422, 2427, 2432, 2437, 2442,
+		 *                  2447, 2452, 2457, 2462, 2467, 2472, 2484
+		 * Treat as 20MHz spacing starting from 2412 for calculation purposes.
+		 * Note: actual spacing is 5MHz (except ch 14), but for bandwidth
+		 * segment calculation we use 20MHz logical spacing.
+		 */
+		band_start = ATH12K_SPECTRAL_FIRST_CHAN_2GHZ;
+	} else {
+		/* Unknown frequency band - cannot calculate, return input */
+		return pri20_freq;
+	}
+
+	/* Calculate offset from band start.
+	 * For 5GHz and 6GHz: 20MHz spacing between channels
+	 * For 2.4GHz: actual spacing is 5MHz, but each channel occupies 20MHz,
+	 *             so we still use 20MHz for segment calculation
+	 */
+
+	/* For 2.4GHz band, we need to round to nearest 20MHz boundary
+	 * since channels are at 2412, 2417, 2422... but logically they're
+	 * 20MHz wide starting at 2412, 2432, 2452, etc.
+	 */
+	if (pri20_freq >= ATH12K_SPECTRAL_FIRST_CHAN_2GHZ &&
+	    pri20_freq <= ATH12K_SPECTRAL_LAST_CHAN_2GHZ) {
+		/* Round to nearest 20MHz channel boundary for 2.4GHz
+		 * Channels are effectively at: 2412, 2432, 2452, 2472
+		 * Map input frequency to these logical positions
+		 */
+		offset_from_start = ((pri20_freq - band_start + 10) / 20);
+	} else {
+		/* 5GHz and 6GHz have exact 20MHz spacing */
+		offset_from_start = (pri20_freq - band_start) / channel_spacing;
+	}
+
+	/* How many 20MHz channels fit in the target bandwidth */
+	channels_per_segment = bw_mhz / channel_spacing;
+
+	/* Which segment does this channel belong to? */
+	segment_index = offset_from_start / channels_per_segment;
+
+	/* Calculate the center frequency of the segment.
+	 * segment_start is the center of the first 20MHz channel in the segment.
+	 * The center of the entire bandwidth segment is the midpoint between
+	 * the first and last 20MHz channel centers.
+	 *
+	 * For example, 80MHz segment with channels at [5260, 5280, 5300, 5320]:
+	 * - segment_start = 5260 (first channel center)
+	 * - last channel center = 5260 + (4-1)*20 = 5320
+	 * - segment center = (5260 + 5320) / 2 = 5290
+	 *
+	 * Formula: segment_start + ((channels_per_segment - 1) * channel_spacing) / 2
+	 *        = segment_start + (channels_per_segment - 1) * 10
+	 */
+	segment_start = band_start + (segment_index * channels_per_segment *
+				      channel_spacing);
+	center_freq = segment_start + ((channels_per_segment - 1) *
+				       (channel_spacing / 2));
+
+	return center_freq;
+}
 
 static void ath12k_spectral_update_chwidth(struct ath12k *ar,
 					   struct ath12k_link_vif *arvif)
@@ -1297,15 +1435,55 @@ int ath12k_spectral_configure_scan_params(struct ath12k *ar,
 	/* Mode and agile-specific parameters.
 	 * For AGILE mode: tell firmware to scan at the configured center
 	 * frequency and bandwidth, independent of the operating channel.
+	 * The input frequency is a 20MHz channel center, so calculate the
+	 * actual center frequency of the bandwidth segment that includes it.
 	 * For NORMAL mode: zero these fields so firmware uses the operating
 	 * channel (FW ignores them when scan_mode == NORMAL).
 	 */
 	if (mode == SPECTRAL_SCAN_MODE_AGILE) {
 		int wmi_bw;
-		param.scan_mode         = ATH12K_WMI_SPECTRAL_SCAN_MODE_AGILE;
-		param.scan_center_freq1 = p->frequency;
-		param.scan_center_freq2 = p->frequency2;
-		wmi_bw = ath12k_spectral_nl80211_bw_to_wmi_chwidth(p->bandwidth);
+		u32 center_freq1, center_freq2;
+		enum nl80211_chan_width bandwidth;
+		struct cfg80211_chan_def *chandef = &arvif->chanctx.def;
+
+		param.scan_mode = ATH12K_WMI_SPECTRAL_SCAN_MODE_AGILE;
+
+		/* If bandwidth is not explicitly set, use the
+		 * operating channel bandwidth as default for agile scan.
+		 * Get it directly from the channel context, not from cached
+		 * ar->spectral.ch_width which is only updated when normal
+		 * spectral scan runs.
+		 */
+		if (p->bandwidth == 0 || p->bandwidth >= NL80211_CHAN_WIDTH_320 + 1) {
+			if (!chandef->chan) {
+				ath12k_warn(ar->ab,
+					    "spectral agile: no channel ctx\n");
+				return -EINVAL;
+			}
+			bandwidth = chandef->width;
+		} else {
+			bandwidth = p->bandwidth;
+		}
+
+		/* Calculate the actual center frequency of the bandwidth segment
+		 * that contains the input 20MHz channel frequency.
+		 */
+		center_freq1 = ath12k_spectral_calculate_center_freq(
+						p->frequency, bandwidth);
+		param.scan_center_freq1 = center_freq1;
+
+		/* For frequency2, do the same calculation if it's non-zero
+		 * (used for 80+80 mode).
+		 */
+		if (p->frequency2) {
+			center_freq2 = ath12k_spectral_calculate_center_freq(
+						p->frequency2, bandwidth);
+			param.scan_center_freq2 = center_freq2;
+		} else {
+			param.scan_center_freq2 = 0;
+		}
+
+		wmi_bw = ath12k_spectral_nl80211_bw_to_wmi_chwidth(bandwidth);
 		if (wmi_bw < 0) {
 			ath12k_warn(ar->ab,
 				    "spectral: unsupported agile BW %u\n",
@@ -1313,6 +1491,7 @@ int ath12k_spectral_configure_scan_params(struct ath12k *ar,
 			return -EINVAL;
 		}
 		param.scan_chan_width = wmi_bw;
+
 		/* scan_chan_freq: always 0 for agile mode — firmware does not
 		 * use this field for agile and silently drops DMA if it is set.
 		 */

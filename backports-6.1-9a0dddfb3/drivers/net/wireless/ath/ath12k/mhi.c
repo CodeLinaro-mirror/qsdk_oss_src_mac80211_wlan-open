@@ -255,8 +255,9 @@ static void ath12k_mhi_op_status_cb(struct mhi_controller *mhi_cntrl,
 			    ab->hw_params->hw_ops->update_tqm_status_ring_tp)
 				ab->hw_params->hw_ops->update_tqm_status_ring_tp(ab,
 										 true);
-			queue_work(ab->workqueue_aux, &ab->reset_work);
+			/* Dump before reset_work can tear down the IPA doorbell */
 			ath12k_hal_dump_srng_stats(ab);
+			queue_work(ab->workqueue_aux, &ab->reset_work);
 		}
 		break;
 	default:

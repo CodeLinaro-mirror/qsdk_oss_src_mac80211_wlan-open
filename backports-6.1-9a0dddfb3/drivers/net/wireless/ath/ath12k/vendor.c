@@ -12208,6 +12208,78 @@ ath12k_vendor_iface_mode_config(struct wireless_dev *wdev,
 					 WMI_PEER_AUTHORIZE, mode);
 }
 
+static int
+ath12k_vendor_set_i2r_lmr_feedback_policy(
+	struct wiphy *wiphy, struct ath12k_wifi_generic_params *params)
+{
+	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(wiphy);
+	struct ath12k_hw *ah = ath12k_hw_to_ah(hw);
+	struct ath12k *ar;
+	u32 supported_role;
+	int i;
+
+	if (!ah || !params || params->value > 1)
+		return -EINVAL;
+
+	ar = ath12k_ah_to_ar(ah, 0);
+	if (!ar)
+		return -EINVAL;
+
+	supported_role = ath12k_supported_rtt_responder_roles(ar->ab);
+	if (!(supported_role & (ATH12K_RTT_11AZ_NTB_RESPONDER_ROLE |
+				       ATH12K_RTT_11AZ_TB_RESPONDER_ROLE)))
+		return -EOPNOTSUPP;
+
+	for_each_ar(ah, ar, i)
+		ar->i2r_lmr_feedback_policy = !!params->value;
+
+	ath12k_mac_cleanup_iftype_11az_ranging(ah);
+	return ath12k_mac_setup_iftype_11az_ranging(ah);
+}
+
+static int
+ath12k_vendor_set_11az_security_config(
+	struct wiphy *wiphy, struct ath12k_wifi_generic_params *params)
+{
+	struct ieee80211_hw *hw = wiphy_to_ieee80211_hw(wiphy);
+	struct ath12k_hw *ah = ath12k_hw_to_ah(hw);
+	struct ath12k *ar;
+	struct ath12k_link_vif *arvif;
+	int i, ret;
+
+	if (!ah || !params || (params->value & ~GENMASK(4, 0)))
+		return -EINVAL;
+
+	ar = ath12k_ah_to_ar(ah, 0);
+	if (!ar)
+		return -EINVAL;
+
+	if (!(ath12k_supported_rtt_responder_roles(ar->ab) &
+		      (ATH12K_RTT_11AZ_NTB_RESPONDER_ROLE |
+		       ATH12K_RTT_11AZ_TB_RESPONDER_ROLE)))
+		return -EOPNOTSUPP;
+
+	for_each_ar(ah, ar, i) {
+		ar->i2r_lmr_security_config = params->value;
+		ar->i2r_lmr_security_config_valid = true;
+		list_for_each_entry(arvif, &ar->arvifs, list) {
+			struct ath12k_vif *ahvif = arvif->ahvif;
+
+			if (!arvif->is_started || !ahvif ||
+			    ahvif->vdev_type != WMI_VDEV_TYPE_AP)
+				continue;
+
+			ret = ath12k_wmi_vdev_set_param_cmd(ar, arvif->vdev_id,
+				WMI_VDEV_PARAM_11AZ_SECURITY_CONFIG,
+				params->value);
+			if (ret)
+				return ret;
+		}
+	}
+
+	return 0;
+}
+
 static
 int ath12k_wifistats_htt_stats_req(struct ath12k *ar,
 				   struct httstats_cmd_req *stats_req,
@@ -12570,6 +12642,17 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 					   "Invalid param command received\n");
 				return -EINVAL;
 			}
+			ahvif = ath12k_get_ahvif_from_wdev(wdev);
+			if (ahvif) {
+				struct ieee80211_bss_conf *bss_conf;
+
+				bss_conf = ath12k_mac_get_link_bss_conf(&ahvif->deflink);
+				if (bss_conf && bss_conf->nontransmitted) {
+					ath12k_err(NULL,
+						   "WIFI_PARAMS not allowed on Non-Tx BSS\n");
+					return -EINVAL;
+				}
+			}
 #ifdef CPTCFG_QCN_EXTN
 			ret = ath12k_vendor_set_wifi_params_extn(wiphy, wdev,
 							    &wifi_params);
@@ -12600,6 +12683,22 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 					   "failed to set RTT initiator role: %d\n", ret);
 				return ret;
 			}
+			break;
+		case QCA_WLAN_VENDOR_WIFI_PARAM_I2R_LMR_FEEDBACK_POLICY:
+			ret = ath12k_vendor_set_i2r_lmr_feedback_policy(wiphy,
+								&wifi_params);
+			if (ret) {
+				ath12k_dbg(NULL, ATH12K_DBG_CFG,
+					   "failed to set I2R LMR feedback policy: %d\n",
+					   ret);
+				return ret;
+			}
+			break;
+		case QCA_WLAN_VENDOR_WIFI_PARAM_11AZ_SECURITY_CONFIG:
+			ret = ath12k_vendor_set_11az_security_config(wiphy,
+								&wifi_params);
+			if (ret)
+				return ret;
 			break;
 		case ACFG_PARAM_RADIO_RTT_RESPONDER_ROLE:
 		{

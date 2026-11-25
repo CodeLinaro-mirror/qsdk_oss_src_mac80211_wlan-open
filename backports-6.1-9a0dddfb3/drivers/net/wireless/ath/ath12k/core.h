@@ -1101,6 +1101,9 @@ struct ath12k_link_vif {
 	bool pending_tx_vdev_up;
 	u32 tx_vdev_id;
 	struct ath12k_prb_resp_tmpl_ml_info ml_info;
+
+	struct sk_buff *probe_resp_tmpl;
+
 	bool ftm_responder;
 	/* will be saved to use during recovery */
 	struct ieee80211_key_conf *keys[WMI_MAX_KEY_INDEX + 1];
@@ -2059,6 +2062,8 @@ struct ath12k_debug {
 	u32 pktlog_mode;
 	u32 pktlog_filter;
 	struct dentry *debugfs_nrp;
+
+	atomic_t bcast_probe_ol_cnt;
 };
 
 enum ath12k_fw_recovery_option {
@@ -2435,14 +2440,14 @@ struct ath12k {
 
 	unsigned long dev_flags;
 	unsigned int filter_flags;
-	u32 min_tx_power;
-	u32 max_tx_power;
-	u32 txpower_limit_2g;
-	u32 txpower_limit_5g;
-	u32 txpower_limit_6g;
+	s32 min_tx_power;
+	s32 max_tx_power;
+	s32 txpower_limit_2g;
+	s32 txpower_limit_5g;
+	s32 txpower_limit_6g;
 	u32 txpower_scale;
 	u32 power_scale;
-	u32 chan_tx_pwr;
+	s32 chan_tx_pwr;
 	u32 rts_threshold;
 #ifdef CPTCFG_QCN_EXTN
 	u8 muedca_mode;
@@ -2659,6 +2664,8 @@ struct ath12k {
 	bool awgn_intf_handling_in_prog;
 
 	struct completion mvr_complete;
+	/* Firmware status from the latest MVR response. */
+	enum wmi_vdev_start_resp_status_code last_wmi_mvr_status;
 	bool twt_enabled;
 	struct wmi_rssi_dbm_conv_offsets rssi_offsets;
 	/* Cached from WMI_SERVICE_RSSI_LINEARITY_AND_THERM_CORRECTIONS service bit.
@@ -2718,6 +2725,9 @@ struct ath12k {
 	struct ath12k_extn ar_extn;
 #endif /* CPTCFG_QCN_EXTN */
 	struct ath12k_rtt_capab rtt_capab;
+	bool i2r_lmr_feedback_policy;
+	u32 i2r_lmr_security_config;
+	bool i2r_lmr_security_config_valid;
 	struct completion delete_all_peer_done;
 	struct wmi_vdev_host_tsf_arg tsf_report;
 	struct completion tsf_report_done;
@@ -3681,7 +3691,7 @@ struct ath12k_fw_stats_pdev {
 	u32 rx_clear_count;
 	u32 cycle_count;
 	u32 phy_err_count;
-	u32 chan_tx_power;
+	s32 chan_tx_power;
 	u32 ack_rx_bad;
 	u32 rts_bad;
 	u32 rts_good;

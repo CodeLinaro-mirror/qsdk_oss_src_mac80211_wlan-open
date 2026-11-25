@@ -14414,6 +14414,21 @@ static int nl80211_authenticate(struct sk_buff *skb, struct genl_info *info)
 		req.auth_data_len = nla_len(info->attrs[NL80211_ATTR_AUTH_DATA]);
 	}
 
+	if (nla_get_flag(info->attrs[NL80211_ATTR_DISABLE_HT]))
+		req.flags |= ASSOC_REQ_DISABLE_HT;
+
+	if (nla_get_flag(info->attrs[NL80211_ATTR_DISABLE_VHT]))
+		req.flags |= ASSOC_REQ_DISABLE_VHT;
+
+	if (nla_get_flag(info->attrs[NL80211_ATTR_DISABLE_HE]))
+		req.flags |= ASSOC_REQ_DISABLE_HE;
+
+	if (nla_get_flag(info->attrs[NL80211_ATTR_DISABLE_EHT]))
+		req.flags |= ASSOC_REQ_DISABLE_EHT;
+
+	if (nla_get_flag(info->attrs[NL80211_ATTR_DISABLE_UHR]))
+		req.flags |= ASSOC_REQ_DISABLE_UHR;
+
 	local_state_change = !!info->attrs[NL80211_ATTR_LOCAL_STATE_CHANGE];
 
 	/*
@@ -14435,6 +14450,12 @@ static int nl80211_authenticate(struct sk_buff *skb, struct genl_info *info)
 		return err;
 
 	if (req.link_id >= 0) {
+		if (req.flags & (ASSOC_REQ_DISABLE_HT |
+				     ASSOC_REQ_DISABLE_VHT |
+				     ASSOC_REQ_DISABLE_HE |
+				     ASSOC_REQ_DISABLE_EHT |
+				     ASSOC_REQ_DISABLE_UHR))
+			return -EINVAL;
 		if (!(rdev->wiphy.flags & WIPHY_FLAG_SUPPORTS_MLO))
 			return -EINVAL;
 		if (!info->attrs[NL80211_ATTR_MLD_ADDR])
