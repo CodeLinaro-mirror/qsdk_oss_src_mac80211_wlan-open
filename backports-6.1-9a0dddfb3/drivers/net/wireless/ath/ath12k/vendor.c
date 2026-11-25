@@ -12642,6 +12642,17 @@ static int ath12k_vendor_wifi_config_handler(struct wiphy *wiphy,
 					   "Invalid param command received\n");
 				return -EINVAL;
 			}
+			ahvif = ath12k_get_ahvif_from_wdev(wdev);
+			if (ahvif) {
+				struct ieee80211_bss_conf *bss_conf;
+
+				bss_conf = ath12k_mac_get_link_bss_conf(&ahvif->deflink);
+				if (bss_conf && bss_conf->nontransmitted) {
+					ath12k_err(NULL,
+						   "WIFI_PARAMS not allowed on Non-Tx BSS\n");
+					return -EINVAL;
+				}
+			}
 #ifdef CPTCFG_QCN_EXTN
 			ret = ath12k_vendor_set_wifi_params_extn(wiphy, wdev,
 							    &wifi_params);
