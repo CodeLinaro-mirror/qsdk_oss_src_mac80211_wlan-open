@@ -6677,6 +6677,17 @@ static void ath12k_core_reset(struct work_struct *work)
 				 QCA_NL80211_VENDOR_FW_RECOVERY_EVENT_FW_ASSERT);
 #endif /* CPTCFG_QCN_EXTN */
 
+#ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
+	if (test_bit(ATH12K_FLAG_PPE_DS_ENABLED, &ab->dev_flags)) {
+		if (ab->dp->ppe.ppe_ops->ath12k_ppeds_fw_recovery_notifier) {
+			if (ab->dp->ppe.ppe_ops->ath12k_ppeds_fw_recovery_notifier(ab))
+				ath12k_warn(ab, "Recovery notifier Failed\n");
+		} else {
+			ath12k_warn(ab, "Recovery callback is not registered!\n");
+		}
+	}
+#endif
+
 	/* Sometimes the recovery will fail and then the next all recovery fail,
 	 * this is to avoid infinite recovery since it can not recovery success
 	 */
