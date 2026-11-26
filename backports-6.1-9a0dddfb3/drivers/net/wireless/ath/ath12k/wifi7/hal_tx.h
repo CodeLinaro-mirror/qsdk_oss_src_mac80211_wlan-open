@@ -78,7 +78,7 @@ void ath12k_wifi7_hal_tx_set_dscp_tid_map(struct ath12k_base *ab, u8 *map, int i
 void ath12k_wifi7_hal_tx_set_pcp_tid_map(struct ath12k_base *ab, const u8 *map);
 void ath12k_wifi7_hal_tx_set_tid_map_precedence(struct ath12k_base *ab,
 						const u8 precedence);
-void ath12k_wifi7_hal_tx_update_dscp_tid_map(struct ath12k_base *ab, int id, u8 dscp, u8 tid);
+void ath12k_wifi7_hal_tx_update_dscp_tid_map(struct ath12k_base *ab, u8 *map, int id);
 void ath12k_wifi7_hal_tx_cmd_desc_setup(struct ath12k_base *ab,
 					struct hal_tcl_data_cmd *tcl_cmd,
 					struct hal_tx_info *ti);
