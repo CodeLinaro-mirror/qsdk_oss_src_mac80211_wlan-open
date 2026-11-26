@@ -7891,10 +7891,6 @@ static void ath12k_mac_remove_link_interface(struct ieee80211_hw *hw,
 	dev_kfree_skb(arvif->probe_resp_tmpl);
 	arvif->probe_resp_tmpl = NULL;
 	spin_unlock_bh(&ar->data_lock);
-	ath12k_info(ar->ab,
-		    "mac vdev %d probe resp template freed on removal\n",
-		    arvif->vdev_id);
-
 	ath12k_debugfs_remove_interface(arvif);
 	ret = ath12k_mac_vdev_delete(ar, arvif);
 	if (ret)
