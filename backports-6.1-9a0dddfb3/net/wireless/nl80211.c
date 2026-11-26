@@ -68,22 +68,30 @@ nl80211_ignore_cac_allowed(struct cfg80211_registered_device *rdev,
 	return err > 0;
 }
 
-static void
+static bool
 nl80211_ignore_cac_update_dfs_state(struct cfg80211_registered_device *rdev,
 				    const struct cfg80211_chan_def *chandef,
 				    enum nl80211_iftype iftype)
 {
 	if (!nl80211_ignore_cac_allowed(rdev, chandef, iftype))
-		return;
+		return false;
 
 	if (!chandef->chan)
-		return;
+		return false;
 
 	pr_warn_once("cfg80211: ignorecac is set — skipping DFS CAC!\n");
+
+#ifdef CPTCFG_QCN_EXTN
+	if (cfg80211_bootup_cac_is_5g_dfs_chan_extn(&rdev->wiphy, chandef))
+		return true;
+#endif /* CPTCFG_QCN_EXTN */
+
 	cfg80211_set_dfs_state(&rdev->wiphy, chandef, NL80211_DFS_AVAILABLE);
 	memcpy(&rdev->cac_done_chandef, chandef, sizeof(*chandef));
 	queue_work(cfg80211_wq, &rdev->propagate_cac_done_wk);
 	cfg80211_sched_dfs_chan_update(rdev);
+
+	return false;
 }
 #endif /* CPTCFG_QCA_LAB_TEST_FEATURES */
 
@@ -8062,6 +8070,9 @@ static int nl80211_start_ap(struct sk_buff *skb, struct genl_info *info)
 #ifdef CPTCFG_QCN_EXTN
 	struct cfg80211_scan_radio_pwr_nla scan_radio_pwr_nla = {};
 #endif
+#if defined(CPTCFG_QCN_EXTN) && defined(CPTCFG_QCA_LAB_TEST_FEATURES)
+	bool ignore_cac_bootup = false;
+#endif
 	int err;
 
 	if (dev->ieee80211_ptr->iftype != NL80211_IFTYPE_AP &&
@@ -8285,8 +8296,13 @@ static int nl80211_start_ap(struct sk_buff *skb, struct genl_info *info)
 	}
 
 #ifdef CPTCFG_QCA_LAB_TEST_FEATURES
+#ifdef CPTCFG_QCN_EXTN
+	ignore_cac_bootup = nl80211_ignore_cac_update_dfs_state(
+		rdev, &params->chandef, wdev->iftype);
+#else
 	nl80211_ignore_cac_update_dfs_state(rdev, &params->chandef,
 					    wdev->iftype);
+#endif /* CPTCFG_QCN_EXTN */
 #endif /* CPTCFG_QCA_LAB_TEST_FEATURES */
 	err = nl80211_check_npca(rdev, &params->chandef, wdev->iftype,
 				 info->extack);
@@ -8467,6 +8483,10 @@ static int nl80211_start_ap(struct sk_buff *skb, struct genl_info *info)
 						     &params->chandef) &&
 	    info->attrs[NL80211_ATTR_SKIP_CAC])
 		params->skip_cac = nla_get_flag(info->attrs[NL80211_ATTR_SKIP_CAC]);
+#ifdef CPTCFG_QCA_LAB_TEST_FEATURES
+	if (ignore_cac_bootup)
+		params->skip_cac = true;
+#endif /* CPTCFG_QCA_LAB_TEST_FEATURES */
 #endif /* CPTCFG_QCN_EXTN */
 
 	/* FIXME: validate MLO/link-id against driver capabilities */
