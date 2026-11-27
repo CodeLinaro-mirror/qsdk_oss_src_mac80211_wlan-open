@@ -397,12 +397,13 @@ static int ath12k_tm_cmd_testmode_start(struct ath12k *ar, struct nlattr *tb[])
 }
 
 static int ath12k_tm_cmd_wmi(struct ath12k *ar, struct nlattr *tb[],
-			     struct ieee80211_vif *vif, u8 link_id)
+			     struct ieee80211_vif *vif, u8 link_id,
+			     struct ath12k_link_vif *target_arvif)
 {
 	struct ath12k_wmi_pdev *wmi = ar->wmi;
 	struct ath12k_link_vif *arvif;
-	struct ath12k_hw *ah = ar->ah;
 	struct ath12k_vif *ahvif;
+	struct ath12k_hw *ah = ar->ah;
 	struct sk_buff *skb;
 	int ret = 0, tag;
 	void *buf;
@@ -434,9 +435,12 @@ static int ath12k_tm_cmd_wmi(struct ath12k *ar, struct nlattr *tb[],
 
 	if (ar->ab->fw_mode != ATH12K_FIRMWARE_MODE_FTM &&
 	    (tag == WMI_TAG_VDEV_SET_PARAM_CMD || tag == WMI_TAG_UNIT_TEST_CMD)) {
-		if (vif) {
+		if (target_arvif) {
+			*cmd = cpu_to_le32(target_arvif->vdev_id);
+		} else if (vif) {
 			ahvif = (struct ath12k_vif *)vif->drv_priv;
-			arvif = wiphy_dereference(ah->hw->wiphy, ahvif->link[link_id]);
+			arvif = wiphy_dereference(ah->hw->wiphy,
+						  ahvif->link[link_id]);
 			if (!arvif) {
 				ath12k_warn(ar->ab, "failed to find link interface\n");
 				return -EINVAL;
@@ -473,15 +477,57 @@ static int ath12k_tm_cmd_wmi(struct ath12k *ar, struct nlattr *tb[],
 	return ret;
 }
 
+#ifdef CPTCFG_QCN_EXTN
+static int ath12k_tm_cmd_wmi_rtt_vifs(struct ath12k_hw *ah,
+				      struct nlattr *tb[], u8 link_id)
+{
+	struct ath12k_link_vif *rtt_vif;
+	struct ath12k *ar;
+	int i, ret, sent = 0, first_error = 0;
+
+	/* There is no radio binding for an unassociated non-MLO STA. The RTT
+	 * extension creates a dedicated ranging vdev on each radio, so program
+	 * those vdevs and let LOWI select the radio for the requested channel.
+	 */
+	for (i = 0; i < ah->num_radio; i++) {
+		ar = ath12k_ah_to_ar(ah, i);
+		rtt_vif = ar->ar_extn.rtt_vif;
+		if (!rtt_vif || !rtt_vif->is_created ||
+		    !rtt_vif->arvif_extn.is_rtt_vif)
+			continue;
+
+		ath12k_dbg(ar->ab, ATH12K_DBG_TESTMODE,
+			   "RTT fwtest: radio_idx=%u rtt_vdev_id=%u\n",
+			   ar->radio_idx, rtt_vif->vdev_id);
+
+		ret = ath12k_tm_cmd_wmi(ar, tb, NULL, link_id, rtt_vif);
+		if (ret) {
+			if (!first_error)
+				first_error = ret;
+			continue;
+		}
+
+		sent++;
+	}
+
+	if (first_error)
+		return first_error;
+
+	return sent ? 0 : -ENODEV;
+}
+#endif /* CPTCFG_QCN_EXTN */
+
 int ath12k_tm_cmd(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		  u8 link_id, void *data, int len)
 {
 	struct ath12k_hw *ah = hw->priv;
 	struct ath12k *ar = NULL;
+	struct ath12k_vif *ahvif;
 	struct nlattr *tb[ATH_TM_ATTR_MAX + 1];
 	struct ath12k_base *ab;
 	struct wiphy *wiphy = hw->wiphy;
 	enum ath_tm_cmd cmd_type;
+	u32 wmi_tag;
 	int ret;
 
 	lockdep_assert_held(&wiphy->mtx);
@@ -495,6 +541,38 @@ int ath12k_tm_cmd(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 		return -EINVAL;
 
 	cmd_type = nla_get_u32(tb[ATH_TM_ATTR_CMD]);
+
+	if (vif && !vif->valid_links) {
+		/* cfg80211 reports no MLO link ID for a non-MLO VIF. The regular
+		 * deflink uses link index 0 once its mac80211 vdev is created.
+		 */
+		if (link_id == IEEE80211_LINK_UNSPECIFIED)
+			link_id = 0;
+
+		/* An unassociated STA has no regular vdev until it is assigned a
+		 * channel context. Route ranging unit-test parameters to the
+		 * dedicated RTT vdevs instead.
+		 */
+		if (cmd_type == ATH_TM_CMD_WMI &&
+		    tb[ATH_TM_ATTR_WMI_CMDID] &&
+		    tb[ATH_TM_ATTR_DATA] &&
+		    nla_len(tb[ATH_TM_ATTR_DATA]) >= sizeof(u32)) {
+			wmi_tag = FIELD_GET(WMI_TLV_TAG,
+					    *(u32 *)nla_data(tb[ATH_TM_ATTR_DATA]));
+			if (wmi_tag == WMI_TAG_UNIT_TEST_CMD ||
+			    wmi_tag == WMI_TAG_VDEV_SET_PARAM_CMD) {
+				ahvif = ath12k_vif_to_ahvif(vif);
+				if (!ahvif->deflink.is_created || !ahvif->deflink.ar) {
+#ifdef CPTCFG_QCN_EXTN
+					return ath12k_tm_cmd_wmi_rtt_vifs(ah, tb,
+								  link_id);
+#else
+					return -EINVAL;
+#endif
+				}
+			}
+		}
+	}
 
 	if (vif == NULL) {
 		switch (cmd_type) {
@@ -528,7 +606,7 @@ int ath12k_tm_cmd(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	ab = ar->ab;
 	switch (cmd_type) {
 	case ATH_TM_CMD_WMI:
-		return ath12k_tm_cmd_wmi(ar, tb, vif, link_id);
+		return ath12k_tm_cmd_wmi(ar, tb, vif, link_id, NULL);
 	case ATH_TM_CMD_TESTMODE_START:
 		return ath12k_tm_cmd_testmode_start(ar, tb);
 	case ATH_TM_CMD_GET_VERSION:
