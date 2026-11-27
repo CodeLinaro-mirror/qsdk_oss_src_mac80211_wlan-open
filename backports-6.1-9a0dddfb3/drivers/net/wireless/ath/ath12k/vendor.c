@@ -35,6 +35,8 @@
 #include "dp_rx.h"
 #include "me.h"
 #include "peer.h"
+#include "dp_cmn.h"
+#include "debugfs_sta.h"
 #include <linux/vmalloc.h>
 #include "ranging.h"
 
@@ -2869,6 +2871,7 @@ ath12k_wlan_telemetry_feat_policy[QCA_VENDOR_ATTR_WLAN_FEAT_MAX + 1] = {
 	[QCA_VENDOR_ATTR_WLAN_FEAT_TX_MON_STATS] = {.type = NLA_FLAG},
 	[QCA_VENDOR_ATTR_WLAN_FEAT_MAC80211] = {.type = NLA_FLAG},
 	[QCA_VENDOR_ATTR_WLAN_FEAT_EXT_RATE_LINK] = {.type = NLA_FLAG},
+	[QCA_VENDOR_ATTR_WLAN_FEAT_REO_QUEUE_STATS] = {.type = NLA_FLAG},
 };
 
 int ath12k_extract_feat_inputs(struct nlattr *tb_attr,
@@ -2928,6 +2931,9 @@ int ath12k_extract_feat_inputs(struct nlattr *tb_attr,
 
 	if (feat_attr[QCA_VENDOR_ATTR_WLAN_FEAT_EXT_RATE_LINK])
 		cmd->feat.feat_ext_rate_link = true;
+
+	if (feat_attr[QCA_VENDOR_ATTR_WLAN_FEAT_REO_QUEUE_STATS])
+		cmd->feat.feat_reo_queue_stats = true;
 
 	return ret;
 }
@@ -4537,6 +4543,43 @@ static int ath12k_get_sojourn_stats_attr_size(void)
 	return total_size;
 }
 
+/**
+ * ath12k_get_reo_queue_stats_attr_size() - Calculate NL buffer size for REO queue stats
+ *
+ * Returns the total netlink attribute size needed to serialize per-TID REO
+ * queue stats under QCA_VENDOR_ATTR_WLAN_TELEMETRY_REO_QUEUE_STATS_EVENT.
+ */
+static int ath12k_get_reo_queue_stats_attr_size(void)
+{
+	int tid_size;
+	int total_size;
+
+	/*
+	 * Per TID:
+	 *   2 x u8  (tid, pn_127_48_info)
+	 *   5 x u16 (ssn, curr_idx, fwd_bar_cnt, dup_cnt, pn_47_32)
+	 *  23 x u32 (last_rx_queue_ts, last_rx_dequeue_ts, curr_mpdu_cnt,
+	 *            curr_msdu_cnt, timeout_cnt, frames_in_order_cnt,
+	 *            bar_rx_cnt, num_mpdu_processed_cnt, num_msdu_processed_cnt,
+	 *            total_num_processed_byte_cnt, late_rx_mpdu_cnt,
+	 *            num_window_2k_jump_cnt, reorder_hole_cnt, pn_31_0,
+	 *            + 9 rx_bitmap u32s)
+	 *  23 x u32 (23 rx_bitmap_1k ext u32s)
+	 */
+	tid_size = nla_total_size(sizeof(u8)) * 2 +
+		   nla_total_size(sizeof(u16)) * 5 +
+		   nla_total_size(sizeof(u32)) * 23 +   /* base stats (0..287) */
+		   nla_total_size(sizeof(u32)) * 23;    /* 1K bitmap ext (288..1023) */
+
+	/* ATH12K_DATA_TID_MAX TIDs, each wrapped in a nested attr */
+	total_size = nla_total_size_nested(tid_size) * ATH12K_DATA_TID_MAX;
+
+	/* Outer nest (QCA_VENDOR_ATTR_WLAN_TELEMETRY_REO_QUEUE_STATS_EVENT) */
+	total_size = nla_total_size_nested(total_size);
+
+	return total_size;
+}
+
 static int ath12k_get_mac80211_flow_stats_attr_size(void)
 {
 	return nla_total_size(5 * nla_total_size(sizeof(u32)));
@@ -4580,6 +4623,9 @@ static int ath12k_get_dp_peer_attr_len(struct ath12k_telemetry_command *cmd)
 
 	if (cmd->feat.feat_sojourn)
 		total_size += ath12k_get_sojourn_stats_attr_size();
+
+	if (cmd->feat.feat_reo_queue_stats)
+		total_size += ath12k_get_reo_queue_stats_attr_size();
 
 	if (cmd->feat.feat_tx_mon_stats)
 		total_size += ath12k_get_tx_mon_stats_attr_size();
@@ -7695,6 +7741,225 @@ ath12k_fill_peer_hw_rx_stats(struct sk_buff *vendor_event,
 	return 0;
 }
 
+/**
+ * ath12k_vendor_fill_reo_queue_stats() - Serialize per-TID REO queue stats
+ *   into a vendor event nested attribute.
+ *
+ * Iterates over @reo_stats[0..min(count, QCA_VENDOR_WLAN_TELEMETRY_DATA_TIDS)-1]
+ * and emits one nested
+ * entry per valid TID under QCA_VENDOR_ATTR_WLAN_TELEMETRY_REO_QUEUE_STATS_EVENT.
+ *
+ * Return: 0 on success, -EINVAL on nla failure.
+ */
+static int
+ath12k_vendor_fill_reo_queue_stats(struct sk_buff *vendor_event,
+				   const struct ath12k_reo_queue_stats *reo_stats,
+				   int count)
+{
+	struct nlattr *outer;
+	struct nlattr *tid_attr;
+	const struct ath12k_reo_queue_stats *s;
+	int tid;
+
+	outer = nla_nest_start(vendor_event,
+			       QCA_VENDOR_ATTR_WLAN_TELEMETRY_REO_QUEUE_STATS_EVENT);
+	if (!outer) {
+		ath12k_err(NULL, "nla nest failure: REO queue stats outer");
+		return -EINVAL;
+	}
+
+	for (tid = 0; tid < count &&
+	     tid < QCA_VENDOR_WLAN_TELEMETRY_DATA_TIDS; tid++) {
+		s = &reo_stats[tid];
+		if (!s->valid)
+			continue;
+
+		/* Each TID entry is a nested attr indexed by (tid + 1) */
+		tid_attr = nla_nest_start(vendor_event, tid + 1);
+		if (!tid_attr) {
+			nla_nest_cancel(vendor_event, outer);
+			return -EINVAL;
+		}
+
+		if (REO_PUT_U8(vendor_event, QCA_VENDOR_ATTR_REO_QUEUE_STATS_TID,
+			       s->tid) ||
+		    REO_PUT_U16(vendor_event, QCA_VENDOR_ATTR_REO_QUEUE_STATS_SSN,
+				s->qs.ssn) ||
+		    REO_PUT_U16(vendor_event, QCA_VENDOR_ATTR_REO_QUEUE_STATS_CURR_IDX,
+				s->qs.curr_idx) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_LAST_RX_ENQUEUE_TS,
+				s->qs.last_rx_queue_ts) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_LAST_RX_DEQUEUE_TS,
+				s->qs.last_rx_dequeue_ts) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_CURR_MPDU_CNT,
+				s->qs.curr_mpdu_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_CURR_MSDU_CNT,
+				s->qs.curr_msdu_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_FWD_TIMEOUT_CNT,
+				s->qs.timeout_cnt) ||
+		    REO_PUT_U16(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_FWD_BAR_CNT,
+				s->qs.fwd_due_to_bar_cnt) ||
+		    REO_PUT_U16(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_DUP_CNT,
+				s->qs.dup_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_FRAMES_IN_ORDER_CNT,
+				s->qs.frames_in_order_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_BAR_RX_CNT,
+				s->qs.bar_rx_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_NUM_MPDU_PROCESSED,
+				s->qs.num_mpdu_processed_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_NUM_MSDU_PROCESSED,
+				s->qs.num_msdu_processed_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_TOTAL_BYTES_PROCESSED,
+				s->qs.total_num_processed_byte_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_LATE_RX_MPDU_CNT,
+				s->qs.late_rx_mpdu_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_WIN_2K_JUMP_CNT,
+				s->qs.num_window_2k_jump_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_REORDER_HOLE_CNT,
+				s->qs.reorder_hole_cnt) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_PN_31_0,
+				s->qs.pn_31_0) ||
+		    REO_PUT_U16(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_PN_47_32,
+				s->qs.pn_47_32) ||
+		    REO_PUT_U8(vendor_event,
+			       QCA_VENDOR_ATTR_REO_QUEUE_STATS_PN_127_48_INFO,
+			       s->qs.pn_127_48_info) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_31_0,
+				s->qs.bitmap.rx_bitmap_31_0) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_63_32,
+				s->qs.bitmap.rx_bitmap_63_32) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_95_64,
+				s->qs.bitmap.rx_bitmap_95_64) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_127_96,
+				s->qs.bitmap.rx_bitmap_127_96) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_159_128,
+				s->qs.bitmap.rx_bitmap_159_128) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_191_160,
+				s->qs.bitmap.rx_bitmap_191_160) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_223_192,
+				s->qs.bitmap.rx_bitmap_223_192) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_255_224,
+				s->qs.bitmap.rx_bitmap_255_224) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_287_256,
+				s->qs.bitmap.rx_bitmap_287_256))
+			goto fail;
+
+		/* 1K-window bitmap extension (bits 288..1023) */
+		if (!s->has_1k) {
+			nla_nest_end(vendor_event, tid_attr);
+			continue;
+		}
+
+		if (REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_319_288,
+				s->qs_1k.bitmap.rx_bitmap_319_288) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_351_320,
+				s->qs_1k.bitmap.rx_bitmap_351_320) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_383_352,
+				s->qs_1k.bitmap.rx_bitmap_383_352) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_415_384,
+				s->qs_1k.bitmap.rx_bitmap_415_384) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_447_416,
+				s->qs_1k.bitmap.rx_bitmap_447_416) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_479_448,
+				s->qs_1k.bitmap.rx_bitmap_479_448) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_511_480,
+				s->qs_1k.bitmap.rx_bitmap_511_480) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_543_512,
+				s->qs_1k.bitmap.rx_bitmap_543_512) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_575_544,
+				s->qs_1k.bitmap.rx_bitmap_575_544) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_607_576,
+				s->qs_1k.bitmap.rx_bitmap_607_576) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_639_608,
+				s->qs_1k.bitmap.rx_bitmap_639_608) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_671_640,
+				s->qs_1k.bitmap.rx_bitmap_671_640) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_703_672,
+				s->qs_1k.bitmap.rx_bitmap_703_672) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_735_704,
+				s->qs_1k.bitmap.rx_bitmap_735_704) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_767_736,
+				s->qs_1k.bitmap.rx_bitmap_767_736) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_799_768,
+				s->qs_1k.bitmap.rx_bitmap_799_768) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_831_800,
+				s->qs_1k.bitmap.rx_bitmap_831_800) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_863_832,
+				s->qs_1k.bitmap.rx_bitmap_863_832) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_895_864,
+				s->qs_1k.bitmap.rx_bitmap_895_864) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_927_896,
+				s->qs_1k.bitmap.rx_bitmap_927_896) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_959_928,
+				s->qs_1k.bitmap.rx_bitmap_959_928) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_991_960,
+				s->qs_1k.bitmap.rx_bitmap_991_960) ||
+		    REO_PUT_U32(vendor_event,
+				QCA_VENDOR_ATTR_REO_QUEUE_STATS_RX_BITMAP_1023_992,
+				s->qs_1k.bitmap.rx_bitmap_1023_992))
+			goto fail;
+
+		nla_nest_end(vendor_event, tid_attr);
+		continue;
+fail:
+		ath12k_err(NULL, "nla put failure: REO queue stats TID %d", tid);
+		nla_nest_cancel(vendor_event, tid_attr);
+		nla_nest_cancel(vendor_event, outer);
+		return -EINVAL;
+	}
+
+	nla_nest_end(vendor_event, outer);
+	return 0;
+}
+
 static int ath12k_fill_mac80211_stats(struct sk_buff *vendor_event,
 				      const struct ath12k_mac80211_flow_stats *flow)
 {
@@ -8314,6 +8579,11 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 	struct ath12k_rx_ppdu_stats *rx_mon_stats;
 	struct nlattr *attr;
 	int ret = -EINVAL;
+	struct ath12k_reo_queue_stats *reo_stats = NULL;
+	struct ieee80211_sta *reo_sta;
+	struct ath12k_sta *reo_ahsta;
+	struct ath12k_dp_peer *reo_dp_peer;
+	int valid_count;
 
 	rcu_read_lock();
 	arvif = (cmd->link_id != INVALID_LINK_ID) ?
@@ -8586,8 +8856,47 @@ static int ath12k_prepare_peer_vendor_event(struct sk_buff *vendor_event,
 		}
 	}
 
+	if (cmd->feat.feat_reo_queue_stats) {
+		reo_stats = vzalloc(ATH12K_DATA_TID_MAX * sizeof(*reo_stats));
+		if (!reo_stats) {
+			ret = -ENOMEM;
+			goto out;
+		}
+
+		reo_sta = ieee80211_find_sta_by_ifaddr(ahvif->ah->hw, cmd->mac, NULL);
+		ath12k_dbg(ar->ab, ATH12K_DBG_TELEMETRY,
+			   "reo_queue_stats: sta lookup %pM -> %s\n",
+			   cmd->mac, reo_sta ? "found" : "not found");
+		if (reo_sta) {
+			reo_ahsta = (struct ath12k_sta *)reo_sta->drv_priv;
+			reo_dp_peer = ath12k_sta_get_dp_peer_wiphy_locked(
+						ahvif->ah->hw->wiphy, reo_ahsta);
+			ath12k_dbg(ar->ab, ATH12K_DBG_TELEMETRY,
+				   "reo_queue_stats: dp_peer=%s\n",
+				   reo_dp_peer ? "found" : "not found");
+			if (reo_dp_peer) {
+				valid_count = ath12k_telemetry_get_peer_reo_queue_stats(
+							ar, reo_dp_peer,
+							reo_stats, ATH12K_DATA_TID_MAX);
+				ath12k_dbg(ar->ab, ATH12K_DBG_TELEMETRY,
+					   "reo_queue_stats: valid_count=%d\n",
+					   valid_count);
+				if (valid_count > 0) {
+					if (ath12k_vendor_fill_reo_queue_stats(
+							vendor_event, reo_stats,
+							ATH12K_DATA_TID_MAX)) {
+						ath12k_err(NULL, "nla put failure: REO queue stats");
+						ret = -EINVAL;
+						goto out;
+					}
+				}
+			}
+		}
+	}
+
 	ret = 0;
 out:
+	vfree(reo_stats);
 	vfree(qos_stats);
 	vfree(agg_mld_stats);
 	vfree(hw_stats);
