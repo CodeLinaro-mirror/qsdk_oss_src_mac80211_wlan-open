@@ -21021,9 +21021,9 @@ static int ath12k_vendor_green_ap_handler(struct wiphy *wiphy,
 			return -ENOMEM;
 
 		if (nla_put_u8(reply, QCA_WLAN_VENDOR_ATTR_GET_GREEN_AP_ENABLE_MODE,
-			       ahvif->ap_ps_on[link_id]) ||
+			       ar->ap_ps_mode) ||
 		    nla_put_u32(reply, QCA_WLAN_VENDOR_ATTR_GET_GREEN_AP_PS_TIMEOUT,
-				ahvif->ps_timeout[link_id])) {
+				ar->ap_ps_timeout)) {
 			nlmsg_free(reply);
 			return -ENOBUFS;
 		}
@@ -21058,10 +21058,6 @@ static int ath12k_vendor_green_ap_handler(struct wiphy *wiphy,
 		} else if (ar->ap_ps_mode == ATH12K_GREEN_AP_MODE_NUM_STREAM) {
 			ath12k_mac_ap_ps_seed_multistream_count(ar, NULL);
 		}
-		arvif->vap_cfg.ap_ps_on = mode;
-		ahvif->ap_ps_on[link_id] = mode;
-		if (ar->hw_link_id < ATH12K_GROUP_MAX_RADIO)
-			ahvif->ap_ps_on_by_hwlink[ar->hw_link_id] = mode;
 		ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
 			   "GreenAP: pdev_id %u mode set to %u link_id %u\n",
 			   ar->pdev->pdev_id, mode, link_id);
@@ -21078,10 +21074,6 @@ static int ath12k_vendor_green_ap_handler(struct wiphy *wiphy,
 			value = ATH12K_GREEN_AP_PS_TIMEOUT_DEFAULT;
 		}
 		ar->ap_ps_timeout = value;
-		arvif->vap_cfg.ps_timeout = value;
-		ahvif->ps_timeout[link_id] = value;
-		if (ar->hw_link_id < ATH12K_GROUP_MAX_RADIO)
-			ahvif->ps_timeout_by_hwlink[ar->hw_link_id] = value;
 		ath12k_dbg(ar->ab, ATH12K_DBG_MAC,
 			   "GreenAP: pdev_id %u ps_timeout set to %u s link_id %u\n",
 			   ar->pdev->pdev_id, value, link_id);

@@ -7573,10 +7573,6 @@ static void ath12k_mac_init_arvif(struct ath12k_vif *ahvif,
 
 	/* Initialize vap_cfg parameters to default values */
 	arvif->vap_cfg.bcn_tx_power = 255;
-	if (!ahvif->ps_timeout[_link_id])
-		ahvif->ps_timeout[_link_id] = ATH12K_GREEN_AP_PS_TIMEOUT_DEFAULT;
-	arvif->vap_cfg.ap_ps_on = ahvif->ap_ps_on[_link_id];
-	arvif->vap_cfg.ps_timeout = ahvif->ps_timeout[_link_id];
 #ifdef CPTCFG_QCN_EXTN
 	arvif->vap_cfg.he_ar_gi_ltf = IEEE80211_HE_AR_DEFAULT_LTF_SGI_COMBINATION;
 	arvif->vap_cfg.he_ar_ldpc = IEEE80211_HE_AR_LDPC_DEFAULT;
@@ -8218,23 +8214,6 @@ ath12k_mac_op_change_vif_links(struct ieee80211_hw *hw,
 			return -EINVAL;
 		}
 
-		/* Save Green AP config keyed by stable hw_link_id before tearing
-		 * down this link. mac80211 may assign a different link_id to the
-		 * same physical radio when the link is re-added (MLO link_id
-		 * renumbering), so the link_id-keyed arrays cannot survive a
-		 * teardown/re-add cycle. The hw_link_id-keyed shadow arrays are
-		 * restored in ath12k_mac_assign_link_vif() after re-add.
-		 * Reset the link_id slot to defaults so a future link assigned
-		 * the same link_id does not inherit stale config.
-		 */
-		if (arvif->ar->hw_link_id < ATH12K_GROUP_MAX_RADIO) {
-			ahvif->ap_ps_on_by_hwlink[arvif->ar->hw_link_id] =
-					ahvif->ap_ps_on[link_id];
-			ahvif->ps_timeout_by_hwlink[arvif->ar->hw_link_id] =
-					ahvif->ps_timeout[link_id];
-		}
-		ahvif->ap_ps_on[link_id] = 0;
-		ahvif->ps_timeout[link_id] = ATH12K_GREEN_AP_PS_TIMEOUT_DEFAULT;
 		ath12k_mac_remove_link_interface(hw, arvif);
 		ath12k_mac_unassign_link_vif(arvif);
 		if (!is_link_repurposed)
@@ -11620,8 +11599,6 @@ skip_pending_tx_vdev_up:
 			/* Enable GreenAP from DISABLED state */
 			ar->ap_ps_mode = ATH12K_GREEN_AP_MODE_NO_STA;
 		}
-		arvif->vap_cfg.ap_ps_on = info->ap_ps_enable;
-		ahvif->ap_ps_on[arvif->link_id] = info->ap_ps_enable;
 		ath12k_mac_ap_ps_recalc(ar);
 	}
 
@@ -23224,21 +23201,15 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 
 	arvif->ar = ar;
 
-	/* Restore Green AP config from hw_link_id-keyed shadow if previously
-	 * configured. This corrects link_id renumbering after ML link re-add.
+	/* This is this radio's first vdev since bring-up: ar->ap_ps_state may
+	 * still read ON from before the restart, but the FW side came up
+	 * fresh with GreenAP off. Reset the cached state so the
+	 * ath12k_mac_ap_ps_recalc() below re-evaluates from scratch and
+	 * actually re-sends the WMI command, instead of treating the stale
+	 * "already ON" cache as a no-op.
 	 */
-	if (ar->hw_link_id < ATH12K_GROUP_MAX_RADIO &&
-	    arvif->link_id < IEEE80211_MLD_MAX_NUM_LINKS &&
-	    ahvif->ps_timeout_by_hwlink[ar->hw_link_id]) {
-		ahvif->ap_ps_on[arvif->link_id] =
-				ahvif->ap_ps_on_by_hwlink[ar->hw_link_id];
-		ahvif->ps_timeout[arvif->link_id] =
-				ahvif->ps_timeout_by_hwlink[ar->hw_link_id];
-		arvif->vap_cfg.ap_ps_on =
-				ahvif->ap_ps_on_by_hwlink[ar->hw_link_id];
-		arvif->vap_cfg.ps_timeout =
-				ahvif->ps_timeout_by_hwlink[ar->hw_link_id];
-	}
+	if (!ar->num_created_vdevs)
+		ar->ap_ps_state = ATH12K_AP_PS_STATE_OFF;
 
 	spin_lock_bh(&ar->ab->base_lock);
 
