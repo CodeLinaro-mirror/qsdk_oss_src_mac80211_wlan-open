@@ -857,6 +857,7 @@ struct hal_rx_ppdu_bb_capture_info {
 #define HAL_PHYRX_LOCATION_GAIN_CHAIN1_MASK	GENMASK(31, 16)
 #define HAL_PHYRX_LOCATION_GAIN_CHAIN2_MASK	GENMASK(15, 0)
 #define HAL_PHYRX_LOCATION_GAIN_CHAIN3_MASK	GENMASK(31, 16)
+#define HAL_PHYRX_LOCATION_GAIN_CHAIN4_MASK	GENMASK(23, 8)
 #define HAL_PHYRX_LOCATION_CHAN_CAPTURE_STATUS_MASK	GENMASK(2, 1)
 #define HAL_PHYRX_LOCATION_CHAN_CAPTURE_STATUS_SHIFT	1
 
@@ -870,7 +871,8 @@ struct hal_rx_ppdu_rtt_info {
 	__le32 rsvd0[2];
 	__le32 info6; /* gain_chain0, 1 */
 	__le32 info7; /* gain_chain2, 3 */
-	__le32 rsvd1[18];
+	__le32 info8; /* gain_report_status, gain_chain4, rtt_timing_backoff_sel */
+	__le32 rsvd1[17];
 } __packed;
 
 #define MPDU_START_SELECT_INFO0_ENCYRPT_TYP                      BIT(1)
