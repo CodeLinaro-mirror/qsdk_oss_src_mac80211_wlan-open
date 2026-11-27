@@ -6810,10 +6810,16 @@ void ath12k_bss_disassoc(struct ath12k *ar,
 		   "[radio_idx : %u] mac vdev %i disassoc bssid %pM\n",
 		   ar->radio_idx, arvif->vdev_id, arvif->bssid);
 
-	ret = ath12k_wmi_vdev_down(ar, arvif->vdev_id);
-	if (ret)
-		ath12k_warn(ar->ab, "failed to down vdev %i: %d\n",
-			    arvif->vdev_id, ret);
+	if (arvif->is_up) {
+		ret = ath12k_wmi_vdev_down(ar, arvif->vdev_id);
+		if (ret)
+			ath12k_warn(ar->ab, "failed to down vdev %i: %d\n",
+				    arvif->vdev_id, ret);
+	} else {
+		ath12k_info(ar->ab,
+			    "un-expected arvif->is_up %d, skip sending wmi vdev down\n",
+			    arvif->is_up);
+	}
 
 	arvif->is_up = false;
 
