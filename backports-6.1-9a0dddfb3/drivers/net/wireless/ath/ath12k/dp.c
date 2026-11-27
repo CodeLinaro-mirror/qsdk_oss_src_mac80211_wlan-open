@@ -821,7 +821,11 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 	params.ring_base_vaddr = ring->vaddr;
 	params.ring_base_paddr = ring->paddr;
 	params.num_entries = ring->num_entries;
-	vector = ath12k_dp_srng_msi_setup(ab, &params, type, ring_num + mac_id);
+
+	if (type != HAL_TCL_DATA || ab->hw_params->tcl_batch_map & (1 << ring_num))
+		vector = ath12k_dp_srng_msi_setup(ab, &params, type,
+						  ring_num + mac_id);
+
 #ifdef CPTCFG_ATH12K_PPE_DS_SUPPORT
 	if (ab->hw_params->ds_support && ab->hif.bus == ATH12K_BUS_AHB &&
 	    !ath12k_dp_umac_reset_in_progress(ab))
@@ -984,8 +988,8 @@ int ath12k_dp_srng_init(struct ath12k_base *ab, struct dp_srng *ring,
 			tx_ring->batch.batch_value = DP_TX_BATCH_SIZE;
 			ath12k_hif_tcl_data_register_interrupts(ab, vector, ring_num,
 								(void *)tcl_ring);
-			 ath12k_dp_tcl_ext_irq_affinity(ab->dp, ring_num,
-							msi_group_number);
+			ath12k_dp_tcl_ext_irq_affinity(ab->dp, ring_num,
+						       msi_group_number);
 		} else {
 			struct ath12k_tcl_data_irq_ctx *tcl_ctx =
 						&ab->dp->tcl_data_irq_ctx;
