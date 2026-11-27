@@ -544,12 +544,14 @@ ath12k_reg_notifier(struct wiphy *wiphy, struct regulatory_request *request)
 		ath12k_dbg(ar->ab, ATH12K_DBG_REG,
 			   "driver initiated regd update\n");
 
-		/* Recompute every band regardless of ah->state -- must run
-		 * even before HW is ON, or a boot-time INI filter gets wiped.
-		 */
-		ath12k_mac_recompute_shared_band(ah, NL80211_BAND_2GHZ);
-		ath12k_mac_recompute_shared_band(ah, NL80211_BAND_5GHZ);
-		ath12k_mac_recompute_shared_band(ah, NL80211_BAND_6GHZ);
+		if (ath12k_is_rf_path_switch_supported(ar)) {
+			/* Recompute every band regardless of ah->state -- must run
+			 * even before HW is ON, or a boot-time INI filter gets wiped.
+			 */
+			ath12k_mac_recompute_shared_band(ah, NL80211_BAND_2GHZ);
+			ath12k_mac_recompute_shared_band(ah, NL80211_BAND_5GHZ);
+			ath12k_mac_recompute_shared_band(ah, NL80211_BAND_6GHZ);
+		}
 
 		if (ah->state != ATH12K_HW_STATE_ON)
 			return;
