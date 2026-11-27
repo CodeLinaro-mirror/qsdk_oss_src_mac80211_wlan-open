@@ -26455,8 +26455,16 @@ static int ath12k_vdev_restart_sequence(struct ath12k_link_vif *arvif,
 beacon_tmpl_setup:
 
 	ath12k_mac_update_ru_punct_bitmap(arvif, &old_chanctx, new_ctx);
-	if (arvif->pending_tx_vdev_up)
+	if (arvif->pending_tx_vdev_up) {
+		if (!is_bridge_vdev) {
+			ret = ath12k_mac_setup_bcn_tmpl(arvif);
+			if (ret)
+				ath12k_warn(ar->ab,
+					    "failed to pre-stage bcn tmpl after vdev restart for vdev %d: %d\n",
+					    arvif->vdev_id, ret);
+		}
 		return 0;
+	}
 
 
 	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
