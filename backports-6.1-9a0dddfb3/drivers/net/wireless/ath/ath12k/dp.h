@@ -976,6 +976,7 @@ struct ath12k_dp_arch_ops {
 	int (*get_coredump_seg_count)(struct ath12k_dp *dp);
 	int (*get_coredump_segs)(struct ath12k_dp *dp,
 				 struct ath12k_dump_segment *seg_arr, int max_segs);
+	void (*dp_peer_release)(struct kref *ref);
 	void (*peer_tid_drop)(struct ath12k_dp *dp, u8 value);
 };
 
@@ -1643,6 +1644,13 @@ ath12k_dp_arch_peer_reo_cmd_flush(struct ath12k_dp *dp,
 {
 	if (dp->arch_ops->dp_peer_reo_cmd_flush)
 		dp->arch_ops->dp_peer_reo_cmd_flush(dp, peer_id);
+}
+
+static inline void
+ath12k_dp_arch_peer_release(struct ath12k_dp *dp, struct kref *ref)
+{
+	if (dp->arch_ops->dp_peer_release)
+		kref_put(ref, dp->arch_ops->dp_peer_release);
 }
 
 static inline void
