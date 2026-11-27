@@ -1358,6 +1358,9 @@ int ath12k_dp_mon_rx_wq_init_common(struct ath12k_pdev_dp *dp_pdev,
 int
 ath12k_dp_ext_mon_subtype_check(struct ath12k_ext_mon_pkt_config *config,
 				u8 type, u8 sub_type, bool is_mcast);
+int
+ath12k_dp_ext_mon_validate_subtype_mask(struct ath12k_dp *dp,
+					const struct ath12k_ext_mon_pkt_config *pkt);
 
 int
 ath12k_dp_ext_mon_set_rx_filter(struct ath12k_pdev_dp *dp_pdev,

@@ -5353,6 +5353,37 @@ ath12k_dp_ext_mon_subtype_check(struct ath12k_ext_mon_pkt_config *config,
 }
 EXPORT_SYMBOL(ath12k_dp_ext_mon_subtype_check);
 
+int
+ath12k_dp_ext_mon_validate_subtype_mask(struct ath12k_dp *dp,
+					const struct ath12k_ext_mon_pkt_config *pkt)
+{
+	static const u32 valid_mask[ATH12K_EXT_MON_FRAME_MAX] = {
+		[ATH12K_EXT_MON_FRAME_MGMT] = (u32)~(FILTER_MGMT_RESERVED_7 |
+						      FILTER_MGMT_RESERVED_15),
+		[ATH12K_EXT_MON_FRAME_CTRL] = (u32)~(FILTER_CTRL_RESERVED_1 |
+						      FILTER_CTRL_RESERVED_2 |
+						      FILTER_CTRL_RESERVED_4),
+		[ATH12K_EXT_MON_FRAME_DATA] = FILTER_DATA_DATA | FILTER_DATA_NULL |
+					      FILTER_DATA_MCAST | FILTER_DATA_UCAST,
+	};
+	u32 invalid_bits;
+	int i;
+
+	for (i = 0; i < ATH12K_EXT_MON_FRAME_MAX; i++) {
+		if (pkt->filter[i] == ATH12K_EXT_MON_FILTER_ALL)
+			continue;
+		invalid_bits = pkt->filter[i] & ~valid_mask[i];
+		if (invalid_bits) {
+			ath12k_warn(dp, "ext_mon: reserved subtype bits 0x%04x for type %d\n",
+				    invalid_bits, i);
+			return -EINVAL;
+		}
+	}
+
+	return 0;
+}
+EXPORT_SYMBOL(ath12k_dp_ext_mon_validate_subtype_mask);
+
 int ath12k_dp_mon_set_fill_level(struct ath12k_pdev_dp *dp_pdev, u32 val)
 {
 	struct ath12k_dp *dp = dp_pdev->dp;
