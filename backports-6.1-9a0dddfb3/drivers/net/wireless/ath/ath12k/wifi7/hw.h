@@ -56,6 +56,15 @@
 #define ATH12K_EXT_IRQ_GRP_NUM_MAX 12
 #define QCN9274_QFPROM_RAW_RFA_PDET_ROW13_LSB 0x1E20338
 
+#ifdef CPTCFG_QCN_EXTN
+/* Wi-Fi Radar: minimum ucode header (6 dwords) in each DBR buffer, relay
+ * sub-buffer count and size (one record must fit in one sub-buffer)
+ */
+#define ATH12K_WIFI_RADAR_DMA_HDR_SIZE 24
+#define ATH12K_WIFI_RADAR_NUM_STREAM_BUFS 127
+#define ATH12K_WIFI_RADAR_STREAM_BUF_SIZE 61464
+#endif
+
 struct ath12k_base;
 int ath12k_wifi7_hw_init(struct ath12k_base *ab);
 

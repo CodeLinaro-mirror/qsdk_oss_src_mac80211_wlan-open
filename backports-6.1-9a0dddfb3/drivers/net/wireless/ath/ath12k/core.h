@@ -288,6 +288,9 @@ struct ath12k_mem_profile_based_param {
 	bool monitor_support;
 	bool cfr_support;
 	bool spectral_support;
+#ifdef CPTCFG_QCN_EXTN
+	bool wifi_radar_support;
+#endif
 	bool tx_monitor_support;
 	struct ath12k_dp_params dp_params;
 };
