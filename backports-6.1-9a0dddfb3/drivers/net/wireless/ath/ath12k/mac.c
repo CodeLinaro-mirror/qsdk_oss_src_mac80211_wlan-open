@@ -25104,11 +25104,64 @@ static enum wmi_phy_mode ath12k_eht_to_he_phy_mode(enum wmi_phy_mode mode)
 	}
 }
 
+static enum wmi_phy_mode ath12k_he_to_vht_phy_mode(enum wmi_phy_mode mode)
+{
+	switch (mode) {
+	case MODE_11AX_HE20:
+		return MODE_11AC_VHT20;
+	case MODE_11AX_HE40:
+		return MODE_11AC_VHT40;
+	case MODE_11AX_HE80:
+		return MODE_11AC_VHT80;
+	case MODE_11AX_HE80_80:
+		return MODE_11AC_VHT80_80;
+	case MODE_11AX_HE160:
+		return MODE_11AC_VHT160;
+	case MODE_11AX_HE20_2G:
+		return MODE_11NG_HT20;
+	case MODE_11AX_HE40_2G:
+		return MODE_11NG_HT40;
+	default:
+		return mode;
+	}
+}
+
+static enum wmi_phy_mode
+ath12k_mac_downgrade_phymode_by_bss_conf(struct ath12k *ar,
+					 enum wmi_phy_mode mode,
+					 const struct ieee80211_bss_conf *link_conf)
+{
+	enum wmi_phy_mode orig_mode = mode;
+
+	/* UHR → EHT: BSS is not using UHR (WiFi 8). */
+	if (mode >= MODE_11BN_UHR20 && !link_conf->uhr_support)
+		mode = ath12k_uhr_to_eht_phy_mode(mode);
+
+	/* EHT → HE: BSS is not using EHT (WiFi 7). */
+	if (mode >= MODE_11BE_EHT20 && !link_conf->eht_support)
+		mode = ath12k_eht_to_he_phy_mode(mode);
+
+	/* HE → VHT/HT: BSS is not using HE (WiFi 6). */
+	if (!link_conf->he_support)
+		mode = ath12k_he_to_vht_phy_mode(mode);
+
+	if (orig_mode != mode)
+		ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
+				 "[radio_idx : %u] vdev start phymode capped to %s (uhr=%d eht=%d he=%d)\n",
+				 ar->radio_idx, ath12k_mac_phymode_str(mode),
+				 link_conf->uhr_support,
+				 link_conf->eht_support,
+				 link_conf->he_support);
+
+	return mode;
+}
+
 static enum wmi_phy_mode
 ath12k_mac_check_down_grade_phy_mode(struct ath12k *ar,
 				     enum wmi_phy_mode mode,
 				     enum nl80211_band band,
-				     enum nl80211_iftype type)
+				     enum nl80211_iftype type,
+				     struct ieee80211_bss_conf *link_conf)
 {
 	struct ieee80211_sta_eht_cap *eht_cap = NULL;
 	struct ieee80211_sta_uhr_cap *uhr_cap = NULL;
@@ -25116,6 +25169,15 @@ ath12k_mac_check_down_grade_phy_mode(struct ath12k *ar,
 	int n = ar->mac.sbands[band].n_iftype_data;
 	int i;
 	struct ieee80211_sband_iftype_data *data;
+
+	/*
+	 * If the BSS is configured for a lower generation than the hardware
+	 * supports, cap the phymode to what is actually enabled. The hardware-
+	 * cap check below only reflects what the chip can do, not what the
+	 * user configured via ieee80211_mode / wifi-generation.
+	 */
+	if (link_conf)
+		mode = ath12k_mac_downgrade_phymode_by_bss_conf(ar, mode, link_conf);
 
 	if (mode < MODE_11BE_EHT20)
 		return mode;
@@ -25679,7 +25741,8 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 
 		arg.mode = ath12k_mac_check_down_grade_phy_mode(ar, arg.mode,
 								chandef->chan->band,
-								ahvif->vif->type);
+								ahvif->vif->type,
+								link_conf);
 		arg.min_power = 0;
 		arg.max_power = chandef->chan->max_power;
 		arg.max_reg_power = chandef->chan->max_reg_power;
