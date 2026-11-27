@@ -23078,26 +23078,11 @@ ath12k_dp_rx_fse_cce_stats_dump(struct wiphy *wiphy,
 			goto fail;
 	}
 
-	if (nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_CCE_DROP_PKTS,
-			      st->cce_drop_pkts,
-			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID) ||
-	    nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_FSE_TAGGED_PKTS,
+	if (nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_FSE_TAGGED_PKTS,
 			      st->fse_tagged_pkts,
-			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID) ||
-	    nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_FSE_DROP_PKTS,
-			      st->fse_drop_pkts,
 			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID) ||
 	    nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_FSE_NEW_FLOW,
 			      st->fse_new_flow_pkts,
-			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID) ||
-	    nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_REO_CCE_DROP,
-			      st->reo_err_cce_drop,
-			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID) ||
-	    nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_WBM_CCE_DROP,
-			      st->wbm_reo_cce_drop,
-			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID) ||
-	    nla_put_u64_64bit(skb, QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_WBM_FSE_DROP,
-			      st->wbm_rxdma_fse_drop,
 			      QCA_WLAN_VENDOR_ATTR_FSE_CCE_STATS_INVALID))
 		goto fail;
 
