@@ -38,6 +38,37 @@ struct ath12k_dp_hw_link {
 	u8 pdev_idx;
 };
 
+#if defined(CPTCFG_EXT_IPA_OFFLOAD)
+/* IPA SFE RX buffers come from a page_pool (ipa/dp_ipa.c).  build_skb()
+ * puts skb_shared_info (48 + 16 * MAX_SKB_FRAGS bytes on 64-bit) at the
+ * tail of each fragment, so the fragment size follows MAX_SKB_FRAGS:
+ *
+ *   MAX_SKB_FRAGS 17 (Kconfig minimum, and the fixed value before 6.2):
+ *     shinfo 320 B -> 2 KB fragment, two per 4 KB page,
+ *     HW buffer 2048 - 320 = 1728 B
+ *   MAX_SKB_FRAGS > 17 (e.g. SDX, 45 for 64 KB IPA ULSO GRO):
+ *     shinfo >= 384 B no longer leaves room for 1728 B in 2 KB
+ *     -> 4 KB fragment, one per page, HW buffer 2048 B
+ *
+ * 1728 B is the smallest HW buffer that takes one full-size MSDU
+ * without scatter-gather:
+ *
+ *   RX TLV (QCN9625 compact)    128
+ *   L3 header pad                 2
+ *   Ethernet header              14
+ *   VLAN tag                      4
+ *   payload (MTU)              1500
+ *                              ----
+ *                              1648 -> 1664 cache aligned
+ *                                   + NET_SKB_PAD 64 = 1728 B
+ */
+#if defined(CONFIG_MAX_SKB_FRAGS) && (CONFIG_MAX_SKB_FRAGS > 17)
+#define DP_RX_PP_FRAG_SIZE		4096
+#else
+#define DP_RX_PP_FRAG_SIZE		2048
+#endif
+#endif /* CPTCFG_EXT_IPA_OFFLOAD */
+
 /* skb_active_profile in linux skbuff.h used to set DP_RX_BUFFER_SIZE
  * Recycler with ipq52xx or ipq96xx non-minent
  *                --> headroom removed --> NET_SKB_PAD added
@@ -51,7 +82,14 @@ struct ath12k_dp_hw_link {
 #if (CONFIG_SKB_RECYCLE_SIZE == 1664)	/* ipq52xx or ipq96xx non-minent */
 #define DP_RX_BUFFER_SIZE		((skb_active_profile->value) + NET_SKB_PAD)
 #else					/* other profiles */
-#if defined(CPTCFG_EXT_IPA_OFFLOAD) || defined(PLATFORM_SDX)
+#if defined(CPTCFG_EXT_IPA_OFFLOAD)
+/* HW buffer for the page_pool fragment picked by DP_RX_PP_FRAG_SIZE */
+#if (DP_RX_PP_FRAG_SIZE == 4096)
+#define DP_RX_BUFFER_SIZE		2048
+#else
+#define DP_RX_BUFFER_SIZE		(1664 + NET_SKB_PAD)
+#endif
+#elif defined(PLATFORM_SDX)
 #define DP_RX_BUFFER_SIZE		2048
 #else
 #define DP_RX_BUFFER_SIZE		(skb_active_profile->value)
