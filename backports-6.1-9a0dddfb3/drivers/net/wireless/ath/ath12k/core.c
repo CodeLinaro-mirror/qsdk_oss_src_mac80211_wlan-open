@@ -48,6 +48,7 @@
 #include "cfr.h"
 #ifdef CPTCFG_QCN_EXTN
 #include "qcn_extns/ini.h"
+#include "qcn_extns/ranging_extn.h"
 #if defined(CPTCFG_EXT_IPA_OFFLOAD)
 #include "qcn_extns/ipa/dp_ipa.h"
 #endif /* CPTCFG_EXT_IPA_OFFLOAD */
@@ -4025,6 +4026,10 @@ static void ath12k_core_pre_reconfigure_recovery(struct ath12k_base *ab)
 		ar->spectral.mode = SPECTRAL_SCAN_MODE_INVALID;
 		ar->spectral.scan_active = false;
 		spin_unlock_bh(&ar->spectral.lock);
+#endif
+
+#ifdef CPTCFG_QCN_EXTN
+		ath12k_rtt_vdev_ssr_cleanup_extn(ar);
 #endif
 
 		ath12k_core_radio_cleanup(ar);
