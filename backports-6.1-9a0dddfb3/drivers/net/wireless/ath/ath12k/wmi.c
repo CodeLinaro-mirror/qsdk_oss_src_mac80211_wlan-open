@@ -2856,11 +2856,12 @@ int ath12k_wmi_send_peer_create_cmd(struct ath12k *ar,
 	return ret;
 }
 
-int ath12k_wmi_send_peer_delete_cmd(struct ath12k *ar,
-				    const u8 *peer_addr, u8 vdev_id,
+int ath12k_wmi_send_peer_delete_cmd(struct ath12k_link_vif *arvif,
+				    const u8 *peer_addr,
 				    u32 mlo_hw_link_id_bitmap,
 				    bool peer_delete_send_mlo_hw_bitmap)
 {
+	struct ath12k *ar = arvif->ar;
 	struct ath12k_hw_group *ag = ar->ab->ag;
 	struct ath12k_wmi_pdev *wmi = ar->wmi;
 	struct wmi_peer_delete_cmd *cmd;
@@ -2868,6 +2869,7 @@ int ath12k_wmi_send_peer_delete_cmd(struct ath12k *ar,
 	struct sk_buff *skb;
 	struct wmi_tlv *tlv;
 	void *ptr;
+	u8 vdev_id = arvif->vdev_id;
 	int ret, len;
 
 	len = sizeof(*cmd) + sizeof(*mlo_params) + TLV_HDR_SIZE;
