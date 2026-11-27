@@ -1145,7 +1145,10 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 {
 	struct ieee80211_mgmt *mgmt = (struct ieee80211_mgmt *)skb->data;
 	const u8 *buf = (u8 *)&mgmt->u.action;
-	u8 category, action_code, iv_len;
+	u8 category, iv_len;
+#ifdef CPTCFG_QCN_EXTN
+	bool is_rcsa = false;
+#endif
 
 	/* Offset by iv_len if it is a protected frame */
 	if (ieee80211_has_protected(mgmt->frame_control)) {
@@ -1167,11 +1170,10 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 	}
 
 	category = *buf++;
-	action_code = *buf++;
 
 	switch (category) {
 	case WLAN_CATEGORY_SPECTRUM_MGMT:
-		if (action_code == WLAN_ACTION_SPCT_CHL_SWITCH) {
+		if (*buf == WLAN_ACTION_SPCT_CHL_SWITCH) {
 			bool ml_link = ath12k_mgmt_has_ml_link_info_ie(ab, skb);
 
 			ath12k_dbg_level(ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
@@ -1182,7 +1184,7 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 		break;
 
 	case WLAN_CATEGORY_PROTECTED_EHT:
-		switch (action_code) {
+		switch (*buf) {
 		case WLAN_PROTECTED_EHT_ACTION_ML_OP_UPDATE_REQ:
 		case WLAN_PROTECTED_EHT_ACTION_ML_OP_UPDATE_RESP:
 			fallthrough;
@@ -1201,7 +1203,7 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 	case WLAN_CATEGORY_RADIO_MEASUREMENT:
 		return false;
 	case WLAN_CATEGORY_WNM:
-		switch (action_code) {
+		switch (*buf) {
 		case WLAN_WNM_ACTION_EVENT_REQ:
 		case WLAN_WNM_ACTION_EVENT_RESP:
 		case WLAN_WNM_ACTION_DIAGNOSTIC_REQ:
@@ -1213,7 +1215,7 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 		}
 		break;
 	case WLAN_CATEGORY_PROTECTED_UHR: {
-		u8 type = *(++buf);
+		u8 type = *(buf + 2);
 
 		if (type == IEEE80211_UHR_LINK_RECONF_TYPE_ST_EXEC)
 			return false;
@@ -1222,6 +1224,14 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 		break;
 	}
 	default:
+#ifdef CPTCFG_QCN_EXTN
+		if (!ath12k_vs_action_has_ml_link_info_ie_extn(ab, category,
+							       buf,
+							       skb->data + skb->len,
+							       &is_rcsa) &&
+		    is_rcsa)
+			return false;
+#endif
 		/* Extend as per feature addition */
 		break;
 	}

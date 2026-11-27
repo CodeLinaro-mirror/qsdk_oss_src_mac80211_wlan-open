@@ -21307,6 +21307,9 @@ static int ath12k_mac_mgmt_action_frame_fill_elem(struct ath12k_link_vif *arvif,
 	u8 category, *buf, iv_len;
 	u8 action_code, dialog_token;
 	bool can_override_mld_tx = ath12k_mgmt_override_mld_tx(ar->ab);
+#ifdef CPTCFG_QCN_EXTN
+	bool is_rcsa = false;
+#endif
 
 #define MGMT_SET_LINK_AGNOSTIC(x, _skb_cb)					\
 	do {									\
@@ -21526,8 +21529,10 @@ check_rm_action_frame:
 		break;
 	default:
 #ifdef CPTCFG_QCN_EXTN
-		if (ath12k_vs_action_has_ml_link_info_ie_extn(ar, category, buf,
-							      skb->data + skb->len)) {
+		if (ath12k_vs_action_has_ml_link_info_ie_extn(ar->ab, category,
+							      buf,
+							      skb->data + skb->len,
+							      &is_rcsa)) {
 			MGMT_SET_LINK_AGNOSTIC(can_override_mld_tx, skb_cb);
 			break;
 		}
