@@ -3277,10 +3277,9 @@ int ath12k_core_qmi_firmware_ready(struct ath12k_base *ab, bool *is_ready)
 				ath12k_err(ab, "WSI readd failed: %d\n", ret);
 				goto err_core_stop;
 			}
+			atomic_set(&ab->ag->accept_cmd, 1);
 
 		}
-
-		atomic_set(&ab->ag->accept_cmd, 1);
 
 		if (!ath12k_ftm_mode) {
 			ret = ath12k_mgmt_htt_setup(ag);
