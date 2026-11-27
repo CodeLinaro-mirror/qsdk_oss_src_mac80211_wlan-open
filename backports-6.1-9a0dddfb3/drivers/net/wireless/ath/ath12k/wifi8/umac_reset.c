@@ -1077,7 +1077,7 @@ static int ath12k_tcl_idle_check(struct ath12k_base *ab)
 	return 0;
 }
 
-static int ath12k_halt_tcl(struct ath12k_base *ab, u32 is_halt)
+int ath12k_halt_tcl(struct ath12k_base *ab, u32 is_halt)
 {
 	if (is_halt) {
 		int ret;
