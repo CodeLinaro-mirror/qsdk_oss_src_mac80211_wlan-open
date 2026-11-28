@@ -12480,8 +12480,10 @@ int ath12k_mac_op_get_txpower(struct ieee80211_hw *hw,
 	if (ah->state != ATH12K_HW_STATE_ON)
 		goto err_fallback;
 
-	if (test_bit(ATH12K_FLAG_CAC_RUNNING, &ar->dev_flags))
-		return -EAGAIN;
+	if (test_bit(ATH12K_FLAG_CAC_RUNNING, &ar->dev_flags)) {
+		*dbm = ATH12K_MIN_TX_POWER/2;
+		return 0;
+	}
 
 	/* Limit the requests to Firmware for fetching the tx power */
 	if (ar->chan_tx_pwr != ATH12K_PDEV_TX_POWER_INVALID &&
