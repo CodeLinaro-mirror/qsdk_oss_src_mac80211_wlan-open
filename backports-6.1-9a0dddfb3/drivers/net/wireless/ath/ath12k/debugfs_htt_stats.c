@@ -8251,17 +8251,12 @@ ath12k_htt_print_phy_stats_tlv(const void *tag_buf, u16 tag_len,
 	if (stats_req->ar) {
 		ar = stats_req->ar;
 
-		/* Verify ar is still valid by checking if stats_req is still set.
-		 * This prevents use-after-free if telemetry cleanup runs concurrently.
-		 */
-		spin_lock_bh(&ar->data_lock);
 		if (ar->debug.htt_stats.stats_req == stats_req) {
 			/* Store all static NF chains (1 = invalid/unused sentinel) */
 			for (i = 0; i < ATH12K_HTT_STATS_MAX_CHAINS; i++)
 				ar->bdf_nf_chains[i] =
 					a_sle32_to_cpu(htt_stats_buf->nf_chain[i]);
 		}
-		spin_unlock_bh(&ar->data_lock);
 	}
 	len += scnprintf(buf + len, buf_len - len, "false_radar_cnt = %u / %u (mins)\n",
 			 le32_to_cpu(htt_stats_buf->false_radar_cnt),
@@ -15987,23 +15982,20 @@ void ath12k_debugfs_htt_ext_stats_handler(struct ath12k_base *ab,
 		goto exit;
 	}
 
+	spin_lock_bh(&ar->data_lock);
 	stats_req = ar->debug.htt_stats.stats_req;
 	if (!stats_req)
-		goto exit;
-
-	spin_lock_bh(&ar->data_lock);
+		goto unlock;
 
 	stats_info = le32_to_cpu(msg->info1);
 	stats_req->done = u32_get_bits(stats_info, ATH12K_HTT_T2H_EXT_STATS_INFO1_DONE);
 	if (stats_req->done)
 		send_completion = true;
 
-	spin_unlock_bh(&ar->data_lock);
-
 	len = u32_get_bits(stats_info, ATH12K_HTT_T2H_EXT_STATS_INFO1_LENGTH);
 	if (len > skb->len) {
 		ath12k_warn(ab, "invalid length %d for HTT stats", len);
-		goto exit;
+		goto unlock;
 	}
 
 	ret = ath12k_dp_htt_tlv_iter(ab, NULL, msg->data, len,
@@ -16014,6 +16006,9 @@ void ath12k_debugfs_htt_ext_stats_handler(struct ath12k_base *ab,
 
 	if (send_completion)
 		complete(&stats_req->htt_stats_rcvd);
+
+unlock:
+	spin_unlock_bh(&ar->data_lock);
 exit:
 	rcu_read_unlock();
 }
@@ -16251,18 +16246,22 @@ static int ath12k_open_htt_stats(struct inode *inode,
 		goto err_unlock;
 	}
 
-	if (ar->debug.htt_stats.stats_req) {
-		ret = -EAGAIN;
-		goto err_unlock;
-	}
-
 	stats_req = vzalloc(sizeof(*stats_req) + ATH12K_HTT_STATS_BUF_SIZE);
 	if (!stats_req) {
 		ret = -ENOMEM;
 		goto err_unlock;
 	}
 
+
+	spin_lock_bh(&ar->data_lock);
+	if (ar->debug.htt_stats.stats_req) {
+		ret = -EAGAIN;
+		spin_unlock_bh(&ar->data_lock);
+		vfree(stats_req);
+		goto err_unlock;
+	}
 	ar->debug.htt_stats.stats_req = stats_req;
+	spin_unlock_bh(&ar->data_lock);
 	stats_req->ar = ar;
 	stats_req->type = type;
 	stats_req->cfg_param[0] = ar->debug.htt_stats.cfg_param[0];
@@ -16288,8 +16287,10 @@ static int ath12k_open_htt_stats(struct inode *inode,
 
 	return 0;
 out:
-	vfree(stats_req);
+	spin_lock_bh(&ar->data_lock);
 	ar->debug.htt_stats.stats_req = NULL;
+	spin_unlock_bh(&ar->data_lock);
+	vfree(stats_req);
 err_unlock:
 	ar->debug.htt_stats.type = ATH12K_DBG_HTT_EXT_STATS_RESET;
 	wiphy_unlock(ath12k_ar_to_hw(ar)->wiphy);
@@ -16303,8 +16304,10 @@ static int ath12k_release_htt_stats(struct inode *inode,
 	struct ath12k *ar = inode->i_private;
 
 	wiphy_lock(ath12k_ar_to_hw(ar)->wiphy);
-	vfree(file->private_data);
+	spin_lock_bh(&ar->data_lock);
 	ar->debug.htt_stats.stats_req = NULL;
+	spin_unlock_bh(&ar->data_lock);
+	vfree(file->private_data);
 	wiphy_unlock(ath12k_ar_to_hw(ar)->wiphy);
 
 	return 0;
