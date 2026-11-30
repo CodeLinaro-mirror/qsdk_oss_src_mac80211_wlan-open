@@ -13,12 +13,9 @@
 enum athdbg_minidump_status minidump_state = ENABLE_MINIDUMP;
 
 const char * const ath12k_dump_list[] = {
-	"ath12k",
 	"ath12k_base",
 	"ath12k_dp",
 	"ath12k_hw_group",
-	"ath12k_hw",
-	"ath12k_link_vif",
 	"ath12k_ce_stats",
 	"ieee80211_hw",
 	"dp_rx_fst",
@@ -37,10 +34,8 @@ const char * const ath12k_dump_list[] = {
 	"wmi_cmd_debug",
 	"wmi_cmd_comp_debug",
 	"wmi_event_debug",
-	"ieee80211_vif",
 	"dp_rxdma_ring",
 	"dp_srng",
-	"ath12k_vif",
 	"ath12k_dp_vif",
 	"ath12k_dp_hw",
 	"htt_log_buf_t htt_command_log_buf_info",
@@ -190,6 +185,9 @@ void athdbg_collect_reference_segments(struct ath12k_base *ab, bool collect)
 	const struct athdbg_to_ath12k_ops *ops;
 
 	if (!ab || !ab->ag)
+		return;
+
+	if (collect)
 		return;
 
 	ag = ab->ag;
@@ -382,7 +380,6 @@ void athdbg_do_dump_minidump(struct ath12k_base *ab)
 		return;
 
 	do_dump_minidump(minidump_crash_type);
-	athdbg_free_reference_segments(ab);
 }
 EXPORT_SYMBOL(athdbg_do_dump_minidump);
 
@@ -398,7 +395,6 @@ void athdbg_collect_minidump(struct athdbg_request *dbg_req,
 	if (kstrtou32(dbg_req->input_buf, 0, &val))
 		goto exit;
 	if (val) {
-		athdbg_collect_reference_segments(ab, TRUE);
 		athdbg_do_dump_minidump(ab);
 	}
 exit:
