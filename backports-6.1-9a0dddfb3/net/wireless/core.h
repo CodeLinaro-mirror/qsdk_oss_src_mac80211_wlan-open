@@ -445,8 +445,8 @@ int cfg80211_validate_key_settings(struct cfg80211_registered_device *rdev,
 void __cfg80211_scan_done(struct wiphy *wiphy, struct wiphy_work *wk);
 void ___cfg80211_scan_done(struct cfg80211_registered_device *rdev,
 			   bool send_message);
-void cfg80211_parallel_scan_done_work(struct wiphy *wiphy,
-				      struct wiphy_work *wk);
+void __cfg80211_parallel_scan_done(struct wiphy *wiphy,
+				   struct wiphy_work *wk);
 void cfg80211_add_sched_scan_req(struct cfg80211_registered_device *rdev,
 				 struct cfg80211_sched_scan_request *req);
 int cfg80211_sched_scan_req_possible(struct cfg80211_registered_device *rdev,

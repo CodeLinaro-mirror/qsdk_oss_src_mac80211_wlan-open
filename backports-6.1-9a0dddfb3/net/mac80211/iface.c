@@ -159,8 +159,8 @@ static u32 __ieee80211_recalc_idle(struct ieee80211_local *local,
 	working = !local->ops->remain_on_channel &&
 		  !list_empty(&local->roc_list);
 
-	scanning = test_bit(SCAN_SW_SCANNING, &local->scanning) ||
-		   test_bit(SCAN_ONCHANNEL_SCANNING, &local->scanning);
+	scanning = test_bit(SCAN_SW_SCANNING, &local->default_scan_ctx.scanning) ||
+		   test_bit(SCAN_ONCHANNEL_SCANNING, &local->default_scan_ctx.scanning);
 
 	if (working || scanning)
 		led_trig_start |= IEEE80211_TPT_LEDTRIG_FL_WORK;
@@ -244,7 +244,6 @@ static int ieee80211_can_powered_addr_change(struct ieee80211_sub_if_data *sdata
 {
 	struct ieee80211_roc_work *roc;
 	struct ieee80211_local *local = sdata->local;
-	struct ieee80211_sub_if_data *scan_sdata;
 	int ret = 0;
 
 	lockdep_assert_wiphy(local->hw.wiphy);
@@ -268,12 +267,8 @@ static int ieee80211_can_powered_addr_change(struct ieee80211_sub_if_data *sdata
 	}
 
 	/* And if this iface is scanning */
-	if (local->scanning) {
-		scan_sdata = rcu_dereference_protected(local->scan_sdata,
-						       lockdep_is_held(&local->hw.wiphy->mtx));
-		if (sdata == scan_sdata)
-			ret = -EBUSY;
-	}
+	if (ieee80211_scan_busy(local, sdata))
+		ret = -EBUSY;
 
 	switch (sdata->vif.type) {
 	case NL80211_IFTYPE_STATION:
@@ -496,9 +491,8 @@ static void ieee80211_do_stop(struct ieee80211_sub_if_data *sdata, bool going_do
 	clear_bit(SDATA_STATE_RUNNING, &sdata->state);
 	synchronize_rcu(); /* flush _ieee80211_wake_txqs() */
 
-	cancel_scan = rcu_access_pointer(local->scan_sdata) == sdata;
-	if (cancel_scan)
-		ieee80211_scan_cancel(local);
+	cancel_scan = rcu_access_pointer(local->default_scan_ctx.sdata) == sdata;
+	ieee80211_scan_cancel_interface(local, sdata);
 
 	ieee80211_roc_purge(local, sdata);
 
@@ -1904,7 +1898,7 @@ static void ieee80211_iface_work(struct wiphy *wiphy, struct wiphy_work *work)
 	if (!ieee80211_sdata_running(sdata))
 		return;
 
-	if (test_bit(SCAN_SW_SCANNING, &local->scanning))
+	if (test_bit(SCAN_SW_SCANNING, &local->default_scan_ctx.scanning))
 		return;
 
 	if (!ieee80211_can_run_worker(local))

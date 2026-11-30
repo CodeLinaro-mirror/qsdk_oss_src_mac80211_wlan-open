@@ -33,30 +33,49 @@
 #define IEEE80211_PASSIVE_CHANNEL_TIME (HZ / 9)
 
 static bool
+ieee80211_scan_req_radio_mask(const struct cfg80211_scan_request *req,
+			      unsigned long *radio_mask)
+{
+	int i, radio_idx;
+
+	if (!req || !req->wiphy || !req->n_channels || !req->wiphy->n_radio)
+		return false;
+
+	*radio_mask = 0;
+	for (i = 0; i < req->n_channels; i++) {
+		radio_idx = cfg80211_get_hw_idx_by_chan(req->wiphy,
+							req->channels[i]);
+		if (radio_idx < 0 || radio_idx >= BITS_PER_LONG)
+			return false;
+
+		*radio_mask |= BIT(radio_idx);
+	}
+
+	return *radio_mask != 0;
+}
+
+static bool
 ieee80211_scan_req_parallel_disjoint(const struct cfg80211_scan_request *a,
 				     const struct cfg80211_scan_request *b)
 {
-	u32 i, j;
+	unsigned long a_radio_mask, b_radio_mask;
 
-	if (!a || !b || !a->n_channels || !b->n_channels)
+	if (!a || !b || a->wiphy != b->wiphy ||
+	    !ieee80211_scan_req_radio_mask(a, &a_radio_mask) ||
+	    !ieee80211_scan_req_radio_mask(b, &b_radio_mask))
 		return false;
 
-	for (i = 0; i < a->n_channels; i++) {
-		for (j = 0; j < b->n_channels; j++) {
-			if (ieee80211_channel_equal(a->channels[i],
-						    b->channels[j])) {
-				wiphy_dbg(a->wiphy,
-					  "parallel scan: req %p and %p channel overlap on freq %d MHz\n",
-					  a, b, a->channels[i]->center_freq);
-				return false;
-			}
-		}
+	if (a_radio_mask & b_radio_mask) {
+		wiphy_dbg(a->wiphy,
+			  "parallel scan: req %p and %p radio mask overlap (0x%lx & 0x%lx)\n",
+			  a, b, a_radio_mask, b_radio_mask);
+		return false;
 	}
 
 	return true;
 }
 
-static struct ieee80211_parallel_scan_ctx *
+static struct ieee80211_scan_ctx *
 ieee80211_scan_get_parallel_ctx(struct ieee80211_local *local, u8 scan_id)
 {
 	u8 slot;
@@ -65,9 +84,9 @@ ieee80211_scan_get_parallel_ctx(struct ieee80211_local *local, u8 scan_id)
 		return NULL;
 
 	for (slot = 0; slot < ARRAY_SIZE(local->parallel_scan_ctx); slot++) {
-		struct ieee80211_parallel_scan_ctx *ctx;
+		struct ieee80211_scan_ctx *ctx;
 
-		ctx = local->parallel_scan_ctx[slot];
+		ctx = rcu_dereference(local->parallel_scan_ctx[slot]);
 		if (ctx && ctx->scan_id == scan_id)
 			return ctx;
 	}
@@ -76,8 +95,8 @@ ieee80211_scan_get_parallel_ctx(struct ieee80211_local *local, u8 scan_id)
 }
 
 static void
-ieee80211_scan_free_parallel_ctx(struct ieee80211_local *local,
-				 struct ieee80211_parallel_scan_ctx *ctx)
+ieee80211_scan_remove_parallel_ctx(struct ieee80211_local *local,
+				   struct ieee80211_scan_ctx *ctx)
 {
 	u8 slot;
 
@@ -85,26 +104,95 @@ ieee80211_scan_free_parallel_ctx(struct ieee80211_local *local,
 		return;
 
 	for (slot = 0; slot < ARRAY_SIZE(local->parallel_scan_ctx); slot++) {
-		if (local->parallel_scan_ctx[slot] != ctx)
+		if (rcu_access_pointer(local->parallel_scan_ctx[slot]) != ctx)
 			continue;
 
-		local->parallel_scan_ctx[slot] = NULL;
+		RCU_INIT_POINTER(local->parallel_scan_ctx[slot], NULL);
 		local->parallel_scan_ctx_bitmap &= ~BIT(slot);
 		break;
 	}
+}
 
-	if (ctx->req)
-		ctx->req->parallel_scan_id = 0;
+static void
+ieee80211_scan_free_parallel_ctx(struct ieee80211_local *local,
+				 struct ieee80211_scan_ctx *ctx)
+{
+	struct cfg80211_scan_request *req;
+
+	if (!ctx)
+		return;
+
+	lockdep_assert_wiphy(local->hw.wiphy);
+
+	ieee80211_scan_remove_parallel_ctx(local, ctx);
+	synchronize_rcu();
+
+	wiphy_work_cancel(local->hw.wiphy, &ctx->done_work);
+
+	req = rcu_dereference_protected(ctx->req,
+					lockdep_is_held(&local->hw.wiphy->mtx));
+	if (req)
+		req->parallel_scan_id = 0;
+	if (ctx->hw_scan_req) {
+		struct ieee80211_scan_request *hw_req = ctx->hw_scan_req;
+
+		ctx->hw_scan_req = NULL;
+		atomic_sub(sizeof(*hw_req) +
+			   hw_req->req.n_channels * sizeof(hw_req->req.channels[0]) +
+			   ctx->hw_scan_ies_bufsize +
+			   hw_req->n_scan_tx_addrs * ETH_ALEN,
+			   &local->memory_stats.malloc_size);
+		kfree(hw_req);
+	}
 
 	kfree(ctx);
 }
 
-static struct ieee80211_parallel_scan_ctx *
+static void ieee80211_scan_parallel_done_work(struct wiphy *wiphy,
+					      struct wiphy_work *work)
+{
+	struct ieee80211_scan_ctx *ctx =
+		container_of(work, struct ieee80211_scan_ctx, done_work);
+	struct ieee80211_local *local = hw_to_local(wiphy_to_ieee80211_hw(wiphy));
+	struct ieee80211_scan_request *freed_req;
+	struct cfg80211_scan_request *req;
+
+	lockdep_assert_wiphy(wiphy);
+	ieee80211_scan_remove_parallel_ctx(local, ctx);
+	synchronize_rcu();
+
+	req = rcu_dereference_protected(ctx->req,
+					lockdep_is_held(&wiphy->mtx));
+	if (WARN_ON(!req))
+		goto free_ctx;
+
+	if (ctx->hw_scan_req) {
+		freed_req = ctx->hw_scan_req;
+		ctx->hw_scan_req = NULL;
+		atomic_sub(sizeof(*freed_req) +
+			   req->n_channels * sizeof(req->channels[0]) +
+			   ctx->hw_scan_ies_bufsize +
+			   freed_req->n_scan_tx_addrs * ETH_ALEN,
+			   &local->memory_stats.malloc_size);
+		kfree(freed_req);
+	}
+
+	req->parallel_scan_id = 0;
+	ctx->scan_info.scan_id = ctx->scan_id;
+	ctx->scan_info.aborted |= ctx->cancelling;
+	cfg80211_scan_done(req, &ctx->scan_info);
+
+free_ctx:
+	ieee80211_start_next_roc(local);
+	kfree(ctx);
+}
+
+static struct ieee80211_scan_ctx *
 ieee80211_scan_alloc_parallel_ctx(struct ieee80211_local *local,
 				  struct ieee80211_sub_if_data *sdata,
 				  struct cfg80211_scan_request *req)
 {
-	struct ieee80211_parallel_scan_ctx *ctx, *iter;
+	struct ieee80211_scan_ctx *ctx, *iter;
 	u8 slot;
 	int i;
 
@@ -118,12 +206,13 @@ ieee80211_scan_alloc_parallel_ctx(struct ieee80211_local *local,
 	    GENMASK(CFG80211_MAX_PARALLEL_SCANS - 1, 0))
 		return NULL;
 
-	if (local->scan_req &&
-	    !ieee80211_scan_req_parallel_disjoint(local->scan_req, req))
+	if (local->default_scan_ctx.req &&
+	    !ieee80211_scan_req_parallel_disjoint(local->default_scan_ctx.req, req))
 		return NULL;
 
 	for (i = 0; i < ARRAY_SIZE(local->parallel_scan_ctx); i++) {
-		iter = local->parallel_scan_ctx[i];
+		iter = rcu_dereference_protected(local->parallel_scan_ctx[i],
+						 lockdep_is_held(&local->hw.wiphy->mtx));
 		if (iter && !ieee80211_scan_req_parallel_disjoint(iter->req, req))
 			return NULL;
 	}
@@ -132,16 +221,18 @@ ieee80211_scan_alloc_parallel_ctx(struct ieee80211_local *local,
 
 	ctx = kzalloc(sizeof(*ctx), GFP_KERNEL);
 	if (!ctx)
-		return NULL;
+		return ERR_PTR(-ENOMEM);
 
-	ctx->req = req;
-	ctx->sdata = sdata;
+	rcu_assign_pointer(ctx->req, req);
+	rcu_assign_pointer(ctx->sdata, sdata);
+	wiphy_work_init(&ctx->done_work, ieee80211_scan_parallel_done_work);
+	atomic_set(&ctx->completion_pending, 0);
 	ctx->scan_id = ++local->parallel_scan_next_id;
 	if (!ctx->scan_id)
 		ctx->scan_id = ++local->parallel_scan_next_id;
 
 	req->parallel_scan_id = ctx->scan_id;
-	local->parallel_scan_ctx[slot] = ctx;
+	rcu_assign_pointer(local->parallel_scan_ctx[slot], ctx);
 	local->parallel_scan_ctx_bitmap |= BIT(slot);
 
 	wiphy_dbg(local->hw.wiphy,
@@ -334,7 +425,7 @@ ieee80211_bss_info_update(struct ieee80211_local *local,
 	bss_meta.chan = channel;
 
 	rcu_read_lock();
-	scan_sdata = rcu_dereference(local->scan_sdata);
+	scan_sdata = rcu_dereference(local->default_scan_ctx.sdata);
 	if (scan_sdata && scan_sdata->vif.type == NL80211_IFTYPE_STATION &&
 	    scan_sdata->vif.cfg.assoc &&
 	    ieee80211_have_rx_timestamp(rx_status)) {
@@ -471,13 +562,13 @@ void ieee80211_scan_rx(struct ieee80211_local *local, struct sk_buff *skb)
 	if (skb->len < min_hdr_len)
 		return;
 
-	if (test_and_clear_bit(SCAN_BEACON_WAIT, &local->scanning)) {
+	if (test_and_clear_bit(SCAN_BEACON_WAIT, &local->default_scan_ctx.scanning)) {
 		/*
 		 * we were passive scanning because of radar/no-IR, but
 		 * the beacon/proberesp rx gives us an opportunity to upgrade
 		 * to active scan
 		 */
-		set_bit(SCAN_BEACON_DONE, &local->scanning);
+		set_bit(SCAN_BEACON_DONE, &local->default_scan_ctx.scanning);
 		wiphy_delayed_work_queue(local->hw.wiphy, &local->scan_work, 0);
 	}
 
@@ -491,25 +582,27 @@ void ieee80211_scan_rx(struct ieee80211_local *local, struct sk_buff *skb)
 		struct ieee80211_sub_if_data *sdata1, *sdata2;
 		struct cfg80211_scan_request *scan_req;
 		struct cfg80211_sched_scan_request *sched_scan_req;
+		struct ieee80211_scan_request *hw_scan_req;
 		const u8 (*scan_tx_addrs)[ETH_ALEN] = NULL;
 		unsigned int n_scan_tx_addrs = 0;
 		u32 scan_req_flags = 0, sched_scan_req_flags = 0;
 
-		sdata1 = rcu_dereference(local->scan_sdata);
+		sdata1 = rcu_dereference(local->default_scan_ctx.sdata);
 		sdata2 = rcu_dereference(local->sched_scan_sdata);
 
 		if (likely(!sdata1 && !sdata2 &&
 			   !READ_ONCE(local->parallel_scan_ctx_bitmap)))
 			return;
 
-		scan_req = rcu_dereference(local->scan_req);
+		scan_req = rcu_dereference(local->default_scan_ctx.req);
 		sched_scan_req = rcu_dereference(local->sched_scan_req);
 
 		if (scan_req) {
 			scan_req_flags = scan_req->flags;
-			if (local->hw_scan_req) {
-				scan_tx_addrs = local->hw_scan_req->scan_tx_addrs;
-				n_scan_tx_addrs = local->hw_scan_req->n_scan_tx_addrs;
+			hw_scan_req = local->default_scan_ctx.hw_scan_req;
+			if (hw_scan_req) {
+				scan_tx_addrs = hw_scan_req->scan_tx_addrs;
+				n_scan_tx_addrs = hw_scan_req->n_scan_tx_addrs;
 			}
 		}
 
@@ -529,15 +622,19 @@ void ieee80211_scan_rx(struct ieee80211_local *local, struct sk_buff *skb)
 			u8 i;
 			bool accepted = false;
 
+			rcu_read_lock();
 			for (i = 0; i < ARRAY_SIZE(local->parallel_scan_ctx); i++) {
-				struct ieee80211_parallel_scan_ctx *ctx;
+				struct ieee80211_scan_ctx *ctx;
+				struct cfg80211_scan_request *req;
+				struct ieee80211_sub_if_data *sdata;
 
-				ctx = local->parallel_scan_ctx[i];
+				ctx = rcu_dereference(local->parallel_scan_ctx[i]);
 				if (!ctx)
 					continue;
+				req = rcu_dereference(ctx->req);
+				sdata = rcu_dereference(ctx->sdata);
 
-				if (ieee80211_scan_req_accept_presp(ctx->req,
-								    ctx->sdata,
+				if (ieee80211_scan_req_accept_presp(req, sdata,
 								    channel,
 								    mgmt->da,
 								    ctx->hw_scan_req)) {
@@ -545,6 +642,7 @@ void ieee80211_scan_rx(struct ieee80211_local *local, struct sk_buff *skb)
 					break;
 				}
 			}
+			rcu_read_unlock();
 
 			if (!accepted) {
 				return;
@@ -563,7 +661,7 @@ void ieee80211_scan_rx(struct ieee80211_local *local, struct sk_buff *skb)
 	if (local->open_count == local->monitors) {
 		struct ieee80211_sub_if_data *scan_sdata;
 
-		scan_sdata = rcu_dereference(local->scan_sdata);
+		scan_sdata = rcu_dereference(local->default_scan_ctx.sdata);
 
 		/* Check if the only "monitor" is actually a scan radio */
 		if (!(scan_sdata && wdev_is_scan_radio(&scan_sdata->wdev)))
@@ -585,7 +683,8 @@ static void ieee80211_prepare_scan_chandef(struct cfg80211_chan_def *chandef)
 }
 
 /* return false if no more work */
-static bool ieee80211_prep_hw_scan(struct ieee80211_sub_if_data *sdata)
+static bool ieee80211_prep_hw_scan(struct ieee80211_sub_if_data *sdata,
+				   struct ieee80211_scan_ctx *ctx)
 {
 	struct ieee80211_local *local = sdata->local;
 	struct cfg80211_scan_request *req;
@@ -595,38 +694,38 @@ static bool ieee80211_prep_hw_scan(struct ieee80211_sub_if_data *sdata)
 	u32 *n_chans;
 	u32 flags = 0;
 
-	req = rcu_dereference_protected(local->scan_req,
+	req = rcu_dereference_protected(ctx->req,
 					lockdep_is_held(&local->hw.wiphy->mtx));
 
-	if (test_bit(SCAN_HW_CANCELLED, &local->scanning))
+	if (test_bit(SCAN_HW_CANCELLED, &ctx->scanning))
 		return false;
 
 	if (ieee80211_hw_check(&local->hw, SINGLE_SCAN_ON_ALL_BANDS)) {
-		local->hw_scan_req->req.n_channels = req->n_channels;
+		ctx->hw_scan_req->req.n_channels = req->n_channels;
 
 		for (i = 0; i < req->n_channels; i++) {
-			local->hw_scan_req->req.channels[i] = req->channels[i];
+			ctx->hw_scan_req->req.channels[i] = req->channels[i];
 			bands_used |= BIT(req->channels[i]->band);
 		}
 	} else {
 		do {
-			if (local->hw_scan_band == NUM_NL80211_BANDS)
+			if (ctx->hw_scan_band == NUM_NL80211_BANDS)
 				return false;
 
-			n_chans = &local->hw_scan_req->req.n_channels;
+			n_chans = &ctx->hw_scan_req->req.n_channels;
 			*n_chans = 0;
 
 			for (i = 0; i < req->n_channels; i++) {
 				if (req->channels[i]->band !=
-				    local->hw_scan_band)
+				    ctx->hw_scan_band)
 					continue;
-				local->hw_scan_req->req.channels[(*n_chans)++] =
+				ctx->hw_scan_req->req.channels[(*n_chans)++] =
 							req->channels[i];
 
 				bands_used |= BIT(req->channels[i]->band);
 			}
 
-			local->hw_scan_band++;
+			ctx->hw_scan_band++;
 		} while (!*n_chans);
 	}
 
@@ -636,22 +735,22 @@ static bool ieee80211_prep_hw_scan(struct ieee80211_sub_if_data *sdata)
 		flags |= IEEE80211_PROBE_FLAG_MIN_CONTENT;
 
 	ielen = ieee80211_build_preq_ies(sdata,
-					 (u8 *)local->hw_scan_req->req.ie,
-					 local->hw_scan_ies_bufsize,
-					 &local->hw_scan_req->ies,
+					 (u8 *)ctx->hw_scan_req->req.ie,
+					 ctx->hw_scan_ies_bufsize,
+					 &ctx->hw_scan_req->ies,
 					 req->ie, req->ie_len,
 					 bands_used, req->rates, &chandef,
 					 flags);
 	if (ielen < 0)
 		return false;
-	local->hw_scan_req->req.ie_len = ielen;
-	local->hw_scan_req->req.no_cck = req->no_cck;
-	ether_addr_copy(local->hw_scan_req->req.mac_addr, req->mac_addr);
-	ether_addr_copy(local->hw_scan_req->req.mac_addr_mask,
+	ctx->hw_scan_req->req.ie_len = ielen;
+	ctx->hw_scan_req->req.no_cck = req->no_cck;
+	ether_addr_copy(ctx->hw_scan_req->req.mac_addr, req->mac_addr);
+	ether_addr_copy(ctx->hw_scan_req->req.mac_addr_mask,
 			req->mac_addr_mask);
-	ether_addr_copy(local->hw_scan_req->req.bssid, req->bssid);
-	memset(local->hw_scan_req->scan_tx_addrs, 0,
-	       local->hw_scan_req->n_scan_tx_addrs * ETH_ALEN);
+	ether_addr_copy(ctx->hw_scan_req->req.bssid, req->bssid);
+	memset(ctx->hw_scan_req->scan_tx_addrs, 0,
+	       ctx->hw_scan_req->n_scan_tx_addrs * ETH_ALEN);
 
 	return true;
 }
@@ -659,9 +758,10 @@ static bool ieee80211_prep_hw_scan(struct ieee80211_sub_if_data *sdata)
 static void __ieee80211_scan_completed(struct ieee80211_hw *hw, bool aborted)
 {
 	struct ieee80211_local *local = hw_to_local(hw);
-	bool hw_scan = test_bit(SCAN_HW_SCANNING, &local->scanning);
-	bool was_scanning = local->scanning;
+	bool hw_scan = test_bit(SCAN_HW_SCANNING, &local->default_scan_ctx.scanning);
+	bool was_scanning = local->default_scan_ctx.scanning;
 	struct cfg80211_scan_request *scan_req, *temp_req;
+	struct ieee80211_scan_request *hw_scan_req;
 	struct ieee80211_sub_if_data *scan_sdata;
 	struct ieee80211_sub_if_data *sdata;
 
@@ -670,27 +770,27 @@ static void __ieee80211_scan_completed(struct ieee80211_hw *hw, bool aborted)
 	/*
 	 * It's ok to abort a not-yet-running scan (that
 	 * we have one at all will be verified by checking
-	 * local->scan_req next), but not to complete it
+	 * local->default_scan_ctx.req next), but not to complete it
 	 * successfully.
 	 */
-	if (WARN_ON(!local->scanning && !aborted))
+	if (WARN_ON(!local->default_scan_ctx.scanning && !aborted))
 		aborted = true;
 
-	if (WARN_ON(!local->scan_req))
+	if (WARN_ON(!local->default_scan_ctx.req))
 		return;
 
-	scan_sdata = rcu_dereference_protected(local->scan_sdata,
+	scan_sdata = rcu_dereference_protected(local->default_scan_ctx.sdata,
 					       lockdep_is_held(&local->hw.wiphy->mtx));
 
 	if (hw_scan && !aborted &&
 	    !ieee80211_hw_check(&local->hw, SINGLE_SCAN_ON_ALL_BANDS) &&
-	    ieee80211_prep_hw_scan(scan_sdata)) {
+	    ieee80211_prep_hw_scan(scan_sdata, &local->default_scan_ctx)) {
 		int rc;
 
 		rc = drv_hw_scan(local,
-			rcu_dereference_protected(local->scan_sdata,
+			rcu_dereference_protected(local->default_scan_ctx.sdata,
 						  lockdep_is_held(&local->hw.wiphy->mtx)),
-			local->hw_scan_req);
+			local->default_scan_ctx.hw_scan_req);
 
 		if (rc == 0)
 			return;
@@ -698,39 +798,41 @@ static void __ieee80211_scan_completed(struct ieee80211_hw *hw, bool aborted)
 		/* HW scan failed and is going to be reported as aborted,
 		 * so clear old scan info.
 		 */
-		memset(&local->scan_info, 0, sizeof(local->scan_info));
+		memset(&local->default_scan_ctx.scan_info, 0,
+		       sizeof(local->default_scan_ctx.scan_info));
 		aborted = true;
 	}
 
-	scan_req = rcu_dereference_protected(local->scan_req,
+	scan_req = rcu_dereference_protected(local->default_scan_ctx.req,
 					     lockdep_is_held(&local->hw.wiphy->mtx));
 
-	RCU_INIT_POINTER(local->scan_req, NULL);
-	RCU_INIT_POINTER(local->scan_sdata, NULL);
+	RCU_INIT_POINTER(local->default_scan_ctx.req, NULL);
+	RCU_INIT_POINTER(local->default_scan_ctx.sdata, NULL);
 
-	local->scanning = 0;
-	local->scan_chandef.chan = NULL;
+	local->default_scan_ctx.scanning = 0;
+	local->default_scan_ctx.scan_chandef.chan = NULL;
 
 	synchronize_rcu();
 
-	if (local->hw_scan_req) {
-		temp_req = &local->hw_scan_req->req;
-		atomic_sub(sizeof(*local->hw_scan_req) +
+	hw_scan_req = local->default_scan_ctx.hw_scan_req;
+	if (hw_scan_req) {
+		temp_req = &hw_scan_req->req;
+		atomic_sub(sizeof(*hw_scan_req) +
 			   temp_req->n_channels *
 			   sizeof(temp_req->channels[0]) +
-			   local->hw_scan_ies_bufsize +
-			   local->hw_scan_req->n_scan_tx_addrs * ETH_ALEN,
+			   local->default_scan_ctx.hw_scan_ies_bufsize +
+			   hw_scan_req->n_scan_tx_addrs * ETH_ALEN,
 			   &local->memory_stats.malloc_size);
 	}
 
 	if (scan_req != local->int_scan_req && scan_req &&
 		(scan_req->wiphy == local->hw.wiphy)) {
-		local->scan_info.aborted = aborted;
-		cfg80211_scan_done(scan_req, &local->scan_info);
+		local->default_scan_ctx.scan_info.aborted = aborted;
+		cfg80211_scan_done(scan_req, &local->default_scan_ctx.scan_info);
 	}
 
-	kfree(local->hw_scan_req);
-	local->hw_scan_req = NULL;
+	kfree(local->default_scan_ctx.hw_scan_req);
+	local->default_scan_ctx.hw_scan_req = NULL;
 
 	/* Set power back to normal operating levels. */
 	ieee80211_hw_conf_chan(local);
@@ -763,48 +865,36 @@ void ieee80211_scan_completed(struct ieee80211_hw *hw,
 			      struct cfg80211_scan_info *info)
 {
 	struct ieee80211_local *local = hw_to_local(hw);
-	struct ieee80211_parallel_scan_ctx *parallel_ctx = NULL;
+	struct ieee80211_scan_ctx *parallel_ctx = NULL;
 
 	trace_api_scan_completed(local, info->aborted);
 
-	if (info->scan_id)
+	if (info->scan_id) {
+		rcu_read_lock();
 		parallel_ctx = ieee80211_scan_get_parallel_ctx(local,
 							       info->scan_id);
-
-	if (parallel_ctx) {
-		memcpy(&parallel_ctx->scan_info, info, sizeof(*info));
-		parallel_ctx->scan_info.scan_id = parallel_ctx->scan_id;
-		parallel_ctx->scan_info.aborted = info->aborted ||
-						  parallel_ctx->cancelling;
-		cfg80211_scan_done(parallel_ctx->req, &parallel_ctx->scan_info);
-		if (parallel_ctx->hw_scan_req) {
-			struct ieee80211_scan_request *freed_req =
-				parallel_ctx->hw_scan_req;
-
-			parallel_ctx->hw_scan_req = NULL;
-			atomic_sub(sizeof(*freed_req) +
-				   parallel_ctx->req->n_channels *
-				   sizeof(parallel_ctx->req->channels[0]) +
-				   parallel_ctx->hw_scan_ies_bufsize +
-				   freed_req->n_scan_tx_addrs * ETH_ALEN,
-				   &local->memory_stats.malloc_size);
-			kfree(freed_req);
+		if (parallel_ctx) {
+			if (atomic_cmpxchg(&parallel_ctx->completion_pending,
+					   0, 1) == 0) {
+				memcpy(&parallel_ctx->scan_info, info, sizeof(*info));
+				wiphy_work_queue(local->hw.wiphy,
+						 &parallel_ctx->done_work);
+			}
+			rcu_read_unlock();
+			return;
 		}
-		ieee80211_scan_free_parallel_ctx(local, parallel_ctx);
-		return;
-	}
-
-	if (info->scan_id) {
+		rcu_read_unlock();
 		wiphy_warn(local->hw.wiphy,
 			   "parallel scan: received completion for unknown scan_id=%u\n",
 			   info->scan_id);
+		return;
 	}
 
-	set_bit(SCAN_COMPLETED, &local->scanning);
+	set_bit(SCAN_COMPLETED, &local->default_scan_ctx.scanning);
 	if (info->aborted)
-		set_bit(SCAN_ABORTED, &local->scanning);
+		set_bit(SCAN_ABORTED, &local->default_scan_ctx.scanning);
 
-	memcpy(&local->scan_info, info, sizeof(*info));
+	memcpy(&local->default_scan_ctx.scan_info, info, sizeof(*info));
 
 	wiphy_delayed_work_queue(local->hw.wiphy, &local->scan_work, 0);
 }
@@ -830,11 +920,11 @@ static int ieee80211_start_sw_scan(struct ieee80211_local *local,
 	 * nullfunc frames and probe requests will be dropped in
 	 * ieee80211_tx_h_check_assoc().
 	 */
-	drv_sw_scan_start(local, sdata, local->scan_addr);
+	drv_sw_scan_start(local, sdata, local->default_scan_ctx.scan_addr);
 
-	local->leave_oper_channel_time = jiffies;
-	local->next_scan_state = SCAN_DECISION;
-	local->scan_channel_idx = 0;
+	local->default_scan_ctx.leave_oper_channel_time = jiffies;
+	local->default_scan_ctx.next_scan_state = SCAN_DECISION;
+	local->default_scan_ctx.scan_channel_idx = 0;
 
 	ieee80211_offchannel_stop_vifs(local);
 
@@ -886,6 +976,9 @@ static bool ieee80211_can_scan(struct ieee80211_local *local,
 			       struct ieee80211_sub_if_data *sdata,
 			       struct cfg80211_scan_request *req)
 {
+	struct cfg80211_scan_request *default_req;
+	int i;
+
 	if (!__ieee80211_can_leave_ch(sdata, req))
 		return false;
 
@@ -896,6 +989,28 @@ static bool ieee80211_can_scan(struct ieee80211_local *local,
 	    sdata->u.mgd.flags & IEEE80211_STA_CONNECTION_POLL)
 		return false;
 
+	default_req = rcu_dereference_protected(local->default_scan_ctx.req,
+						lockdep_is_held(&local->hw.wiphy->mtx));
+	if (default_req && default_req != req &&
+	    !ieee80211_scan_req_parallel_disjoint(default_req, req))
+		return false;
+
+	for (i = 0; i < ARRAY_SIZE(local->parallel_scan_ctx); i++) {
+		struct ieee80211_scan_ctx *ctx =
+			rcu_dereference_protected(local->parallel_scan_ctx[i],
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+		struct cfg80211_scan_request *ctx_req;
+
+		if (!ctx)
+			continue;
+
+		ctx_req =
+			rcu_dereference_protected(ctx->req,
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+		if (!ieee80211_scan_req_parallel_disjoint(ctx_req, req))
+			return false;
+	}
+
 	return true;
 }
 
@@ -905,14 +1020,14 @@ void ieee80211_run_deferred_scan(struct ieee80211_local *local)
 
 	lockdep_assert_wiphy(local->hw.wiphy);
 
-	if (!local->scan_req || local->scanning)
+	if (!local->default_scan_ctx.req || local->default_scan_ctx.scanning)
 		return;
 
-	req = wiphy_dereference(local->hw.wiphy, local->scan_req);
+	req = wiphy_dereference(local->hw.wiphy, local->default_scan_ctx.req);
 
 	if (!ieee80211_can_scan(local,
 				rcu_dereference_protected(
-					local->scan_sdata,
+					local->default_scan_ctx.sdata,
 					lockdep_is_held(&local->hw.wiphy->mtx)), req))
 		return;
 
@@ -965,7 +1080,7 @@ static void ieee80211_scan_state_send_probe(struct ieee80211_local *local,
 	}
 
 	band = local->hw.conf.chandef.chan->band;
-	scan_req = rcu_dereference_protected(local->scan_req,
+	scan_req = rcu_dereference_protected(local->default_scan_ctx.req,
 					     lockdep_is_held(&local->hw.wiphy->mtx));
 
 	tx_flags = IEEE80211_TX_INTFL_OFFCHAN_TX_OK;
@@ -976,12 +1091,12 @@ static void ieee80211_scan_state_send_probe(struct ieee80211_local *local,
 	if (scan_req->flags & NL80211_SCAN_FLAG_RANDOM_SN)
 		flags |= IEEE80211_PROBE_FLAG_RANDOM_SN;
 
-	sdata = rcu_dereference_protected(local->scan_sdata,
+	sdata = rcu_dereference_protected(local->default_scan_ctx.sdata,
 					  lockdep_is_held(&local->hw.wiphy->mtx));
 
 	for (i = 0; i < scan_req->n_ssids; i++)
 		ieee80211_send_scan_probe_req(
-			sdata, local->scan_addr, scan_req->bssid,
+			sdata, local->default_scan_ctx.scan_addr, scan_req->bssid,
 			scan_req->ssids[i].ssid, scan_req->ssids[i].ssid_len,
 			scan_req->ie, scan_req->ie_len,
 			scan_req->rates[band], flags,
@@ -995,7 +1110,7 @@ static void ieee80211_scan_state_send_probe(struct ieee80211_local *local,
 		      IEEE80211_PROBE_DELAY + IEEE80211_CHANNEL_TIME ?
 		      msecs_to_jiffies(scan_req->duration) - IEEE80211_PROBE_DELAY :
 		      IEEE80211_CHANNEL_TIME;
-	local->next_scan_state = SCAN_DECISION;
+	local->default_scan_ctx.next_scan_state = SCAN_DECISION;
 }
 
 static void __ieee80211_validate_scan_freqs(struct ieee80211_sub_if_data *sdata,
@@ -1060,25 +1175,33 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 
 	lockdep_assert_wiphy(local->hw.wiphy);
 
-	if (local->scan_req)
+	if (local->default_scan_ctx.req)
 		return -EBUSY;
 
 	/* Reject a normal scan if it overlaps with any active parallel
 	 * scan context.  The parallel path checks disjointness against
-	 * local->scan_req and existing parallel ctxs, but the normal
+	 * local->default_scan_ctx.req and existing parallel ctxs, but the normal
 	 * path has no such check — without this guard a normal scan can
 	 * start on channels already covered by a parallel scan.
 	 */
 	if (local->parallel_scan_ctx_bitmap) {
 		int i;
 
+		rcu_read_lock();
 		for (i = 0; i < ARRAY_SIZE(local->parallel_scan_ctx); i++) {
-			struct ieee80211_parallel_scan_ctx *ctx =
-				local->parallel_scan_ctx[i];
+			struct ieee80211_scan_ctx *ctx =
+				rcu_dereference(local->parallel_scan_ctx[i]);
+			struct cfg80211_scan_request *ctx_req;
 
-			if (ctx && !ieee80211_scan_req_parallel_disjoint(ctx->req, req))
+			if (!ctx)
+				continue;
+			ctx_req = rcu_dereference(ctx->req);
+			if (!ieee80211_scan_req_parallel_disjoint(ctx_req, req)) {
+				rcu_read_unlock();
 				return -EBUSY;
+			}
 		}
+		rcu_read_unlock();
 	}
 
 	/* For an MLO connection, if a link ID was specified, validate that it
@@ -1093,8 +1216,8 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 
 	if (!ieee80211_can_scan(local, sdata, req)) {
 		/* wait for the work to finish/time out */
-		rcu_assign_pointer(local->scan_req, req);
-		rcu_assign_pointer(local->scan_sdata, sdata);
+		rcu_assign_pointer(local->default_scan_ctx.req, req);
+		rcu_assign_pointer(local->default_scan_ctx.sdata, sdata);
 		return 0;
 	}
 
@@ -1104,7 +1227,8 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 		size_t scan_tx_addrs_len;
 		u8 *ies;
 
-		local->hw_scan_ies_bufsize = local->scan_ies_len + req->ie_len;
+		local->default_scan_ctx.hw_scan_ies_bufsize =
+			local->scan_ies_len + req->ie_len;
 
 		if (ieee80211_hw_check(&local->hw, SINGLE_SCAN_ON_ALL_BANDS)) {
 			int i, n_bands = 0;
@@ -1117,7 +1241,7 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 				n_bands++;
 			}
 
-			local->hw_scan_ies_bufsize *= n_bands;
+			local->default_scan_ctx.hw_scan_ies_bufsize *= n_bands;
 		} else {
 			__ieee80211_validate_scan_freqs(sdata, req);
 		}
@@ -1128,60 +1252,60 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 		n_scan_tx_addrs = max_t(int, 1, local->hw.wiphy->n_radio);
 		scan_tx_addrs_len = n_scan_tx_addrs * ETH_ALEN;
 
-		local->hw_scan_req = kmalloc(struct_size(local->hw_scan_req,
-							 req.channels,
-							 req->n_channels) +
-							 sizeof(*req->chandef) +
-					     local->hw_scan_ies_bufsize +
-					     scan_tx_addrs_len,
-					     GFP_KERNEL);
-		if (!local->hw_scan_req)
+		local->default_scan_ctx.hw_scan_req =
+			kmalloc(struct_size(local->default_scan_ctx.hw_scan_req,
+					    req.channels, req->n_channels) +
+				 sizeof(*req->chandef) +
+				 local->default_scan_ctx.hw_scan_ies_bufsize +
+				 scan_tx_addrs_len, GFP_KERNEL);
+		if (!local->default_scan_ctx.hw_scan_req)
 			return -ENOMEM;
 
-		atomic_add(sizeof(*local->hw_scan_req) +
+		atomic_add(sizeof(*local->default_scan_ctx.hw_scan_req) +
 			   req->n_channels *
 			   sizeof(req->channels[0]) +
-			   local->hw_scan_ies_bufsize +
+			   local->default_scan_ctx.hw_scan_ies_bufsize +
 			   scan_tx_addrs_len,
 			   &local->memory_stats.malloc_size);
 
-		local->hw_scan_req->req.chandef = req->chandef;
-		local->hw_scan_req->req.ssids = req->ssids;
-		local->hw_scan_req->req.n_ssids = req->n_ssids;
+		local->default_scan_ctx.hw_scan_req->req.chandef = req->chandef;
+		local->default_scan_ctx.hw_scan_req->req.ssids = req->ssids;
+		local->default_scan_ctx.hw_scan_req->req.n_ssids = req->n_ssids;
 		/* None of the channels are actually set
 		 * up but let UBSAN know the boundaries.
 		 */
-		local->hw_scan_req->req.n_channels = req->n_channels;
+		local->default_scan_ctx.hw_scan_req->req.n_channels = req->n_channels;
 
-		ies = (u8 *)local->hw_scan_req +
-			sizeof(*local->hw_scan_req) +
+		ies = (u8 *)local->default_scan_ctx.hw_scan_req +
+			sizeof(*local->default_scan_ctx.hw_scan_req) +
 			req->n_channels * sizeof(req->channels[0]);
-		local->hw_scan_req->req.ie = ies;
-		local->hw_scan_req->req.flags = req->flags;
-		eth_broadcast_addr(local->hw_scan_req->req.bssid);
-		local->hw_scan_req->req.duration = req->duration;
-		local->hw_scan_req->req.duration_mandatory =
+		local->default_scan_ctx.hw_scan_req->req.ie = ies;
+		local->default_scan_ctx.hw_scan_req->req.flags = req->flags;
+		eth_broadcast_addr(local->default_scan_ctx.hw_scan_req->req.bssid);
+		local->default_scan_ctx.hw_scan_req->req.duration = req->duration;
+		local->default_scan_ctx.hw_scan_req->req.duration_mandatory =
 			req->duration_mandatory;
-		local->hw_scan_req->req.tsf_report_link_id =
+		local->default_scan_ctx.hw_scan_req->req.tsf_report_link_id =
 			req->tsf_report_link_id;
 
-		local->hw_scan_band = 0;
-		local->hw_scan_req->req.n_6ghz_params = req->n_6ghz_params;
-		local->hw_scan_req->req.scan_6ghz_params =
+		local->default_scan_ctx.hw_scan_band = 0;
+		local->default_scan_ctx.hw_scan_req->req.n_6ghz_params =
+			req->n_6ghz_params;
+		local->default_scan_ctx.hw_scan_req->req.scan_6ghz_params =
 			req->scan_6ghz_params;
-		local->hw_scan_req->req.scan_6ghz = req->scan_6ghz;
+		local->default_scan_ctx.hw_scan_req->req.scan_6ghz = req->scan_6ghz;
 		/* Initialise to 0 (normal scan) so the driver never sees a
 		 * stale garbage value from kmalloc and returns it as scan_id
 		 * in the completion event.
 		 */
-		local->hw_scan_req->req.parallel_scan_id =
+		local->default_scan_ctx.hw_scan_req->req.parallel_scan_id =
 			req->parallel_scan_id;
-		local->hw_scan_req->n_scan_tx_addrs = n_scan_tx_addrs;
-		local->hw_scan_req->scan_tx_addrs =
-			(void *)(ies + local->hw_scan_ies_bufsize);
+		local->default_scan_ctx.hw_scan_req->n_scan_tx_addrs = n_scan_tx_addrs;
+		local->default_scan_ctx.hw_scan_req->scan_tx_addrs =
+			(void *)(ies + local->default_scan_ctx.hw_scan_ies_bufsize);
 
 		/*
-		 * After allocating local->hw_scan_req, we must
+		 * After allocating local->default_scan_ctx.hw_scan_req, we must
 		 * go through until ieee80211_prep_hw_scan(), so
 		 * anything that might be changed here and leave
 		 * this function early must not go after this
@@ -1189,18 +1313,18 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 		 */
 	}
 
-	rcu_assign_pointer(local->scan_req, req);
-	rcu_assign_pointer(local->scan_sdata, sdata);
+	rcu_assign_pointer(local->default_scan_ctx.req, req);
+	rcu_assign_pointer(local->default_scan_ctx.sdata, sdata);
 
 	if (req->flags & NL80211_SCAN_FLAG_RANDOM_ADDR)
-		get_random_mask_addr(local->scan_addr,
+		get_random_mask_addr(local->default_scan_ctx.scan_addr,
 				     req->mac_addr,
 				     req->mac_addr_mask);
 	else
-		memcpy(local->scan_addr, sdata->vif.addr, ETH_ALEN);
+		memcpy(local->default_scan_ctx.scan_addr, sdata->vif.addr, ETH_ALEN);
 
 	if (hw_scan) {
-		__set_bit(SCAN_HW_SCANNING, &local->scanning);
+		__set_bit(SCAN_HW_SCANNING, &local->default_scan_ctx.scanning);
 	} else if ((req->n_channels == 1) &&
 		   (req->channels[0] == local->hw.conf.chandef.chan)) {
 		/*
@@ -1209,13 +1333,13 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 		 */
 		unsigned long next_delay;
 
-		__set_bit(SCAN_ONCHANNEL_SCANNING, &local->scanning);
+		__set_bit(SCAN_ONCHANNEL_SCANNING, &local->default_scan_ctx.scanning);
 
 		ieee80211_recalc_idle(local);
 
 		/* Notify driver scan is starting, keep order of operations
 		 * same as normal software scan, in case that matters. */
-		drv_sw_scan_start(local, sdata, local->scan_addr);
+		drv_sw_scan_start(local, sdata, local->default_scan_ctx.scan_addr);
 
 		ieee80211_configure_filter(local); /* accept probe-responses */
 
@@ -1227,7 +1351,8 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 		    !req->n_ssids) {
 			next_delay = IEEE80211_PASSIVE_CHANNEL_TIME;
 			if (req->n_ssids)
-				set_bit(SCAN_BEACON_WAIT, &local->scanning);
+				set_bit(SCAN_BEACON_WAIT,
+					&local->default_scan_ctx.scanning);
 		} else {
 			ieee80211_scan_state_send_probe(local, &next_delay);
 			next_delay = IEEE80211_CHANNEL_TIME;
@@ -1239,16 +1364,17 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 		return 0;
 	} else {
 		/* Do normal software scan */
-		__set_bit(SCAN_SW_SCANNING, &local->scanning);
+		__set_bit(SCAN_SW_SCANNING, &local->default_scan_ctx.scanning);
 	}
 
 	ieee80211_recalc_idle(local);
 
 	if (hw_scan) {
-		if (WARN_ON(!ieee80211_prep_hw_scan(sdata)))
+		if (WARN_ON(!ieee80211_prep_hw_scan(sdata, &local->default_scan_ctx)))
 			rc = -EINVAL;
 		else
-			rc = drv_hw_scan(local, sdata, local->hw_scan_req);
+			rc = drv_hw_scan(local, sdata,
+					 local->default_scan_ctx.hw_scan_req);
 	} else {
 		rc = ieee80211_start_sw_scan(local, sdata);
 	}
@@ -1256,24 +1382,24 @@ static int __ieee80211_start_scan(struct ieee80211_sub_if_data *sdata,
 	if (rc) {
 		if (hw_scan) {
 			struct ieee80211_scan_request *freed_req =
-				local->hw_scan_req;
+				local->default_scan_ctx.hw_scan_req;
 
-			local->hw_scan_req = NULL;
+			local->default_scan_ctx.hw_scan_req = NULL;
 			atomic_sub(sizeof(*freed_req) +
 				   req->n_channels *
 				   sizeof(req->channels[0]) +
-				   local->hw_scan_ies_bufsize +
+				   local->default_scan_ctx.hw_scan_ies_bufsize +
 				   freed_req->n_scan_tx_addrs * ETH_ALEN,
 				   &local->memory_stats.malloc_size);
 
 			kfree(freed_req);
 		}
-		local->scanning = 0;
+		local->default_scan_ctx.scanning = 0;
 
 		ieee80211_recalc_idle(local);
 
-		RCU_INIT_POINTER(local->scan_req, NULL);
-		RCU_INIT_POINTER(local->scan_sdata, NULL);
+		RCU_INIT_POINTER(local->default_scan_ctx.req, NULL);
+		RCU_INIT_POINTER(local->default_scan_ctx.sdata, NULL);
 	}
 
 	if (hw_scan && rc == 1) {
@@ -1337,10 +1463,10 @@ static void ieee80211_scan_state_decision(struct ieee80211_local *local,
 		}
 	}
 
-	scan_req = rcu_dereference_protected(local->scan_req,
+	scan_req = rcu_dereference_protected(local->default_scan_ctx.req,
 					     lockdep_is_held(&local->hw.wiphy->mtx));
 
-	next_chan = scan_req->channels[local->scan_channel_idx];
+	next_chan = scan_req->channels[local->default_scan_ctx.scan_channel_idx];
 
 	/*
 	 * we're currently scanning a different channel, let's
@@ -1350,9 +1476,9 @@ static void ieee80211_scan_state_decision(struct ieee80211_local *local,
 	 * Keep good latency, do not stay off-channel more than 125 ms.
 	 */
 
-	bad_latency = time_after(jiffies +
-				 ieee80211_scan_get_channel_time(next_chan),
-				 local->leave_oper_channel_time + HZ / 8);
+	bad_latency =
+		time_after(jiffies + ieee80211_scan_get_channel_time(next_chan),
+			   local->default_scan_ctx.leave_oper_channel_time + HZ / 8);
 
 	if (associated && !tx_empty) {
 		if (scan_req->flags & NL80211_SCAN_FLAG_LOW_PRIORITY)
@@ -1365,7 +1491,7 @@ static void ieee80211_scan_state_decision(struct ieee80211_local *local,
 		next_scan_state = SCAN_SET_CHANNEL;
 	}
 
-	local->next_scan_state = next_scan_state;
+	local->default_scan_ctx.next_scan_state = next_scan_state;
 
 	*next_delay = 0;
 }
@@ -1377,22 +1503,23 @@ static void ieee80211_scan_state_set_channel(struct ieee80211_local *local,
 	struct ieee80211_channel *chan;
 	struct cfg80211_scan_request *scan_req;
 
-	scan_req = rcu_dereference_protected(local->scan_req,
+	scan_req = rcu_dereference_protected(local->default_scan_ctx.req,
 					     lockdep_is_held(&local->hw.wiphy->mtx));
 
 	skip = 0;
-	chan = scan_req->channels[local->scan_channel_idx];
+	chan = scan_req->channels[local->default_scan_ctx.scan_channel_idx];
 
-	local->scan_chandef.chan = chan;
-	local->scan_chandef.center_freq1 = chan->center_freq;
-	local->scan_chandef.freq1_offset = chan->freq_offset;
-	local->scan_chandef.center_freq2 = 0;
+	local->default_scan_ctx.scan_chandef.chan = chan;
+	local->default_scan_ctx.scan_chandef.center_freq1 = chan->center_freq;
+	local->default_scan_ctx.scan_chandef.freq1_offset = chan->freq_offset;
+	local->default_scan_ctx.scan_chandef.center_freq2 = 0;
 
 	/* For scanning on the S1G band, detect the channel width according to
 	 * the channel being scanned.
 	 */
 	if (chan->band == NL80211_BAND_S1GHZ) {
-		local->scan_chandef.width = ieee80211_s1g_channel_width(chan);
+		local->default_scan_ctx.scan_chandef.width =
+			ieee80211_s1g_channel_width(chan);
 		goto set_channel;
 	}
 
@@ -1400,20 +1527,20 @@ static void ieee80211_scan_state_set_channel(struct ieee80211_local *local,
 	 * is currently in use.
 	 */
 	if (chan == local->hw.conf.chandef.chan)
-		local->scan_chandef = local->hw.conf.chandef;
+		local->default_scan_ctx.scan_chandef = local->hw.conf.chandef;
 	else
-		local->scan_chandef.width = NL80211_CHAN_WIDTH_20_NOHT;
+		local->default_scan_ctx.scan_chandef.width = NL80211_CHAN_WIDTH_20_NOHT;
 
 set_channel:
 	if (ieee80211_hw_conf_chan(local))
 		skip = 1;
 
 	/* advance state machine to next channel/band */
-	local->scan_channel_idx++;
+	local->default_scan_ctx.scan_channel_idx++;
 
 	if (skip) {
 		/* if we skip this channel return to the decision state */
-		local->next_scan_state = SCAN_DECISION;
+		local->default_scan_ctx.next_scan_state = SCAN_DECISION;
 		return;
 	}
 
@@ -1431,22 +1558,22 @@ set_channel:
 	    !scan_req->n_ssids) {
 		*next_delay = max(msecs_to_jiffies(scan_req->duration),
 				  IEEE80211_PASSIVE_CHANNEL_TIME);
-		local->next_scan_state = SCAN_DECISION;
+		local->default_scan_ctx.next_scan_state = SCAN_DECISION;
 		if (scan_req->n_ssids)
-			set_bit(SCAN_BEACON_WAIT, &local->scanning);
+			set_bit(SCAN_BEACON_WAIT, &local->default_scan_ctx.scanning);
 		return;
 	}
 
 	/* active scan, send probes */
 	*next_delay = IEEE80211_PROBE_DELAY;
-	local->next_scan_state = SCAN_SEND_PROBE;
+	local->default_scan_ctx.next_scan_state = SCAN_SEND_PROBE;
 }
 
 static void ieee80211_scan_state_suspend(struct ieee80211_local *local,
 					 unsigned long *next_delay)
 {
 	/* switch back to the operating channel */
-	local->scan_chandef.chan = NULL;
+	local->default_scan_ctx.scan_chandef.chan = NULL;
 	ieee80211_hw_conf_chan(local);
 
 	/* disable PS */
@@ -1454,7 +1581,7 @@ static void ieee80211_scan_state_suspend(struct ieee80211_local *local,
 
 	*next_delay = HZ / 5;
 	/* afterwards, resume scan & go to next channel */
-	local->next_scan_state = SCAN_RESUME;
+	local->default_scan_ctx.next_scan_state = SCAN_RESUME;
 }
 
 static void ieee80211_scan_state_resume(struct ieee80211_local *local,
@@ -1469,10 +1596,10 @@ static void ieee80211_scan_state_resume(struct ieee80211_local *local,
 		*next_delay = HZ / 10;
 
 	/* remember when we left the operating channel */
-	local->leave_oper_channel_time = jiffies;
+	local->default_scan_ctx.leave_oper_channel_time = jiffies;
 
 	/* advance to the next channel to be scanned */
-	local->next_scan_state = SCAN_SET_CHANNEL;
+	local->default_scan_ctx.next_scan_state = SCAN_SET_CHANNEL;
 }
 
 void ieee80211_scan_work(struct wiphy *wiphy, struct wiphy_work *work)
@@ -1491,41 +1618,45 @@ void ieee80211_scan_work(struct wiphy *wiphy, struct wiphy_work *work)
 		goto out_complete;
 	}
 
-	sdata = rcu_dereference_protected(local->scan_sdata,
+	sdata = rcu_dereference_protected(local->default_scan_ctx.sdata,
 					  lockdep_is_held(&local->hw.wiphy->mtx));
-	scan_req = rcu_dereference_protected(local->scan_req,
+	scan_req = rcu_dereference_protected(local->default_scan_ctx.req,
 					     lockdep_is_held(&local->hw.wiphy->mtx));
 
 	/* When scanning on-channel, the first-callback means completed. */
-	if (test_bit(SCAN_ONCHANNEL_SCANNING, &local->scanning)) {
-		aborted = test_and_clear_bit(SCAN_ABORTED, &local->scanning);
+	if (test_bit(SCAN_ONCHANNEL_SCANNING, &local->default_scan_ctx.scanning)) {
+		aborted =
+			test_and_clear_bit(SCAN_ABORTED,
+					   &local->default_scan_ctx.scanning);
 		goto out_complete;
 	}
 
-	if (test_and_clear_bit(SCAN_COMPLETED, &local->scanning)) {
-		aborted = test_and_clear_bit(SCAN_ABORTED, &local->scanning);
+	if (test_and_clear_bit(SCAN_COMPLETED, &local->default_scan_ctx.scanning)) {
+		aborted =
+			test_and_clear_bit(SCAN_ABORTED,
+					   &local->default_scan_ctx.scanning);
 		goto out_complete;
 	}
 
 	if (!sdata || !scan_req)
 		return;
 
-	if (!local->scanning) {
+	if (!local->default_scan_ctx.scanning) {
 		int rc;
 
-		RCU_INIT_POINTER(local->scan_req, NULL);
-		RCU_INIT_POINTER(local->scan_sdata, NULL);
+		RCU_INIT_POINTER(local->default_scan_ctx.req, NULL);
+		RCU_INIT_POINTER(local->default_scan_ctx.sdata, NULL);
 
 		rc = __ieee80211_start_scan(sdata, scan_req);
 		if (!rc)
 			return;
 		/* need to complete scan in cfg80211 */
-		rcu_assign_pointer(local->scan_req, scan_req);
+		rcu_assign_pointer(local->default_scan_ctx.req, scan_req);
 		aborted = true;
 		goto out_complete;
 	}
 
-	clear_bit(SCAN_BEACON_WAIT, &local->scanning);
+	clear_bit(SCAN_BEACON_WAIT, &local->default_scan_ctx.scanning);
 
 	/*
 	 * as long as no delay is required advance immediately
@@ -1537,14 +1668,16 @@ void ieee80211_scan_work(struct wiphy *wiphy, struct wiphy_work *work)
 			goto out_complete;
 		}
 
-		if (test_and_clear_bit(SCAN_BEACON_DONE, &local->scanning) &&
-		    local->next_scan_state == SCAN_DECISION)
-			local->next_scan_state = SCAN_SEND_PROBE;
+		if (test_and_clear_bit(SCAN_BEACON_DONE,
+				       &local->default_scan_ctx.scanning) &&
+		    local->default_scan_ctx.next_scan_state == SCAN_DECISION)
+			local->default_scan_ctx.next_scan_state = SCAN_SEND_PROBE;
 
-		switch (local->next_scan_state) {
+		switch (local->default_scan_ctx.next_scan_state) {
 		case SCAN_DECISION:
 			/* if no more bands/channels left, complete scan */
-			if (local->scan_channel_idx >= scan_req->n_channels) {
+			if (local->default_scan_ctx.scan_channel_idx >=
+			    scan_req->n_channels) {
 				aborted = false;
 				goto out_complete;
 			}
@@ -1576,30 +1709,27 @@ out_complete:
 	__ieee80211_scan_completed(&local->hw, aborted);
 }
 
-int ieee80211_request_scan(struct ieee80211_sub_if_data *sdata,
-			   struct cfg80211_scan_request *req)
+static int ieee80211_start_parallel_scan(struct ieee80211_sub_if_data *sdata,
+					 struct cfg80211_scan_request *req,
+					 bool *use_default_scan)
 {
 	struct ieee80211_local *local = sdata->local;
-	struct ieee80211_parallel_scan_ctx *parallel_ctx;
+	struct ieee80211_scan_ctx *parallel_ctx;
+	int ret;
+	struct ieee80211_scan_request *hw_scan_req;
+	unsigned int n_scan_tx_addrs;
+	size_t scan_tx_addrs_len;
+	int i, n_bands = 0;
+	u8 bands_counted = 0;
+	u8 *ies;
 
-	lockdep_assert_wiphy(local->hw.wiphy);
+	*use_default_scan = false;
 
 	parallel_ctx = ieee80211_scan_alloc_parallel_ctx(local, sdata, req);
-	if (parallel_ctx) {
-		int ret;
-		struct ieee80211_scan_request *hw_scan_req;
-		struct cfg80211_scan_request *saved_scan_req =
-			rcu_dereference_protected(local->scan_req,
-						  lockdep_is_held(&local->hw.wiphy->mtx));
-		struct ieee80211_scan_request *saved_hw_scan_req =
-						local->hw_scan_req;
-		int saved_hw_scan_band = local->hw_scan_band;
-		unsigned int n_scan_tx_addrs;
-		size_t scan_tx_addrs_len;
-		int i, n_bands = 0;
-		u8 bands_counted = 0;
-		u8 *ies;
+	if (IS_ERR(parallel_ctx))
+		return PTR_ERR(parallel_ctx);
 
+	if (parallel_ctx) {
 		wiphy_dbg(local->hw.wiphy,
 			  "parallel scan: request %p (ctx %p, scan_id=%u)\n",
 			  req, parallel_ctx, parallel_ctx->scan_id);
@@ -1663,54 +1793,42 @@ int ieee80211_request_scan(struct ieee80211_sub_if_data *sdata,
 		parallel_ctx->hw_scan_req = hw_scan_req;
 		parallel_ctx->hw_scan_band = 0;
 
-		/* ieee80211_prep_hw_scan() reads both local->hw_scan_req and
-		 * local->scan_req, so temporarily point both at the parallel
-		 * ctx's buffers.  Save and restore the originals so the normal
-		 * scan's state (scan_req, hw_scan_req, hw_scan_band) is not
-		 * disturbed.  Without this:
-		 *  - local->scan_req becomes NULL, so ieee80211_scan_rx() sees
-		 *    scan_req_flags=0 and rejects probe-responses directed to
-		 *    the random MAC used by the normal scan.
-		 *  - local->hw_scan_req becomes NULL, causing a memory leak and
-		 *    a WARN_ON(!local->scan_req) in __ieee80211_scan_completed().
-		 */
-		local->hw_scan_req = hw_scan_req;
-		local->hw_scan_band = 0;
-		rcu_assign_pointer(local->scan_req, req);
-		if (!ieee80211_prep_hw_scan(sdata)) {
-			rcu_assign_pointer(local->scan_req,
-					   saved_scan_req);
-			local->hw_scan_req = saved_hw_scan_req;
-			local->hw_scan_band = saved_hw_scan_band;
-			parallel_ctx->hw_scan_req = NULL;
-			atomic_sub(sizeof(*hw_scan_req) +
-				   req->n_channels *
-				   sizeof(req->channels[0]) +
-				   parallel_ctx->hw_scan_ies_bufsize +
-				   hw_scan_req->n_scan_tx_addrs * ETH_ALEN,
-				   &local->memory_stats.malloc_size);
-			kfree(hw_scan_req);
+		if (!ieee80211_prep_hw_scan(sdata, parallel_ctx)) {
 			ieee80211_scan_free_parallel_ctx(local,
 							 parallel_ctx);
 			return -EINVAL;
 		}
-		rcu_assign_pointer(local->scan_req, saved_scan_req);
-		local->hw_scan_req = saved_hw_scan_req;
-		local->hw_scan_band = saved_hw_scan_band;
 
 		ret = drv_hw_scan(local, sdata, hw_scan_req);
+		if (ret == 1)
+			ret = -EOPNOTSUPP;
+
 		if (ret) {
-			parallel_ctx->hw_scan_req = NULL;
-			atomic_sub(sizeof(*hw_scan_req) +
-				   req->n_channels * sizeof(req->channels[0]) +
-				   parallel_ctx->hw_scan_ies_bufsize +
-				   hw_scan_req->n_scan_tx_addrs * ETH_ALEN,
-				   &local->memory_stats.malloc_size);
-			kfree(hw_scan_req);
 			ieee80211_scan_free_parallel_ctx(local, parallel_ctx);
 		}
 
 		return ret;
+	}
+
+	*use_default_scan = true;
+	return 0;
+}
+
+int ieee80211_request_scan(struct ieee80211_sub_if_data *sdata,
+			   struct cfg80211_scan_request *req)
+{
+	struct ieee80211_local *local = sdata->local;
+	bool use_default_scan;
+	int ret;
+
+	lockdep_assert_wiphy(local->hw.wiphy);
+
+	if (req->parallel_hw_scan &&
+	    ieee80211_can_scan(local, sdata, req)) {
+		ret = ieee80211_start_parallel_scan(sdata, req,
+						    &use_default_scan);
+		if (!use_default_scan)
+			return ret;
 	}
 
 	return __ieee80211_start_scan(sdata, req);
@@ -1728,7 +1846,7 @@ int ieee80211_request_ibss_scan(struct ieee80211_sub_if_data *sdata,
 	lockdep_assert_wiphy(local->hw.wiphy);
 
 	/* busy scanning */
-	if (local->scan_req)
+	if (local->default_scan_ctx.req)
 		return -EBUSY;
 
 	/* fill internal scan request */
@@ -1786,8 +1904,10 @@ int ieee80211_request_ibss_scan(struct ieee80211_sub_if_data *sdata,
 	return __ieee80211_start_scan(sdata, sdata->local->int_scan_req);
 }
 
-void ieee80211_scan_cancel(struct ieee80211_local *local)
+static void __ieee80211_scan_cancel(struct ieee80211_local *local,
+				    struct ieee80211_sub_if_data *sdata)
 {
+	struct wiphy *wiphy = local->hw.wiphy;
 	u8 slot;
 
 	/* ensure a new scan cannot be queued */
@@ -1800,8 +1920,8 @@ void ieee80211_scan_cancel(struct ieee80211_local *local)
 	 * Regarding hardware scan:
 	 * - we can not call  __ieee80211_scan_completed() as when
 	 *   SCAN_HW_SCANNING bit is set this function change
-	 *   local->hw_scan_req to operate on 5G band, what race with
-	 *   driver which can use local->hw_scan_req
+	 *   local->default_scan_ctx.hw_scan_req to operate on 5G band, what race with
+	 *   driver which can use local->default_scan_ctx.hw_scan_req
 	 *
 	 * - we can not cancel scan_work since driver can schedule it
 	 *   by ieee80211_scan_completed(..., true) to finish scan
@@ -1812,10 +1932,24 @@ void ieee80211_scan_cancel(struct ieee80211_local *local)
 	 */
 
 	for (slot = 0; slot < ARRAY_SIZE(local->parallel_scan_ctx); slot++) {
-		struct ieee80211_parallel_scan_ctx *ctx = local->parallel_scan_ctx[slot];
+		struct ieee80211_scan_ctx *ctx =
+			rcu_dereference_protected(local->parallel_scan_ctx[slot],
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+		struct ieee80211_sub_if_data *ctx_sdata;
 
 		if (!ctx)
 			continue;
+		ctx_sdata =
+			rcu_dereference_protected(ctx->sdata,
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+		if (sdata && ctx_sdata != sdata)
+			continue;
+		if (atomic_read(&ctx->completion_pending)) {
+			wiphy_work_cancel(local->hw.wiphy, &ctx->done_work);
+			ieee80211_scan_parallel_done_work(local->hw.wiphy,
+							  &ctx->done_work);
+			continue;
+		}
 
 		/*
 		 * Mark the context as cancelling so that when the driver calls
@@ -1823,14 +1957,36 @@ void ieee80211_scan_cancel(struct ieee80211_local *local)
 		 * cancel event), ieee80211_scan_completed() can still find the
 		 * ctx via scan_id and route the completion correctly instead of
 		 * falling through to the normal-scan path (which would hit
-		 * WARN_ON(!local->scan_req) if the normal scan is already done).
+		 * WARN_ON(!local->default_scan_ctx.req) if the normal scan is already
+		 * done).
 		 *
-		 * The ctx and hw_scan_req are freed in ieee80211_scan_completed()
-		 * once the driver confirms the abort.
+		 * The ctx and hw_scan_req are freed by the parallel completion
+		 * work once the driver confirms the abort.
 		 */
 		ctx->cancelling = true;
-		if (local->ops->cancel_hw_scan)
-			drv_cancel_hw_scan(local, ctx->sdata);
+		if (local->ops->cancel_hw_scan && ctx_sdata)
+			drv_cancel_hw_scan(local,
+					  ctx_sdata);
+	}
+
+	for (slot = 0; slot < ARRAY_SIZE(local->parallel_scan_ctx); slot++) {
+		struct ieee80211_scan_ctx *ctx =
+			rcu_dereference_protected(local->parallel_scan_ctx[slot],
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+		struct ieee80211_sub_if_data *ctx_sdata;
+
+		if (!ctx || !atomic_read(&ctx->completion_pending))
+			continue;
+
+		ctx_sdata =
+			rcu_dereference_protected(ctx->sdata,
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+		if (sdata && ctx_sdata != sdata)
+			continue;
+
+		wiphy_work_cancel(local->hw.wiphy, &ctx->done_work);
+		ieee80211_scan_parallel_done_work(local->hw.wiphy,
+						  &ctx->done_work);
 	}
 
 	/*
@@ -1842,9 +1998,16 @@ void ieee80211_scan_cancel(struct ieee80211_local *local)
 	 * wiphy mutex, so that dev_put() is guaranteed to complete before
 	 * interface removal proceeds.
 	 */
-	cfg80211_parallel_scan_abort(local->hw.wiphy);
+	if (sdata)
+		cfg80211_parallel_scan_abort_wdev(local->hw.wiphy, &sdata->wdev);
+	else
+		cfg80211_parallel_scan_abort(local->hw.wiphy);
 
-	if (!local->scan_req)
+	if (!local->default_scan_ctx.req)
+		return;
+	if (sdata &&
+	    rcu_dereference_protected(local->default_scan_ctx.sdata,
+				      lockdep_is_held(&local->hw.wiphy->mtx)) != sdata)
 		return;
 
 	/*
@@ -1852,29 +2015,72 @@ void ieee80211_scan_cancel(struct ieee80211_local *local)
 	 * but the worker hasn't run yet or is stuck on the mutex - mark it as
 	 * cancelled.
 	 */
-	if (test_bit(SCAN_HW_SCANNING, &local->scanning) &&
-	    test_bit(SCAN_COMPLETED, &local->scanning)) {
-		set_bit(SCAN_HW_CANCELLED, &local->scanning);
+	if (test_bit(SCAN_HW_SCANNING, &local->default_scan_ctx.scanning) &&
+	    test_bit(SCAN_COMPLETED, &local->default_scan_ctx.scanning)) {
+		set_bit(SCAN_HW_CANCELLED, &local->default_scan_ctx.scanning);
 		return;
 	}
 
-	if (test_bit(SCAN_HW_SCANNING, &local->scanning)) {
+	if (test_bit(SCAN_HW_SCANNING, &local->default_scan_ctx.scanning)) {
 		/*
 		 * Make sure that __ieee80211_scan_completed doesn't trigger a
 		 * scan on another band.
 		 */
-		set_bit(SCAN_HW_CANCELLED, &local->scanning);
-		if (local->ops->cancel_hw_scan)
-			drv_cancel_hw_scan(local,
-				rcu_dereference_protected(local->scan_sdata,
-						lockdep_is_held(&local->hw.wiphy->mtx)));
+		set_bit(SCAN_HW_CANCELLED, &local->default_scan_ctx.scanning);
+		if (local->ops->cancel_hw_scan) {
+			struct ieee80211_sub_if_data *sdata;
+
+			sdata = rcu_dereference_protected(local->default_scan_ctx.sdata,
+							  lockdep_is_held(&wiphy->mtx));
+
+			drv_cancel_hw_scan(local, sdata);
+		}
 		return;
 	}
 
 	wiphy_delayed_work_cancel(local->hw.wiphy, &local->scan_work);
 	/* and clean up */
-	memset(&local->scan_info, 0, sizeof(local->scan_info));
+	memset(&local->default_scan_ctx.scan_info, 0,
+	       sizeof(local->default_scan_ctx.scan_info));
 	__ieee80211_scan_completed(&local->hw, true);
+}
+
+void ieee80211_scan_cancel(struct ieee80211_local *local)
+{
+	__ieee80211_scan_cancel(local, NULL);
+}
+
+void ieee80211_scan_cancel_interface(struct ieee80211_local *local,
+				     struct ieee80211_sub_if_data *sdata)
+{
+	__ieee80211_scan_cancel(local, sdata);
+}
+
+bool ieee80211_scan_busy(struct ieee80211_local *local,
+			 struct ieee80211_sub_if_data *sdata)
+{
+	u8 slot;
+
+	lockdep_assert_wiphy(local->hw.wiphy);
+
+	if (local->default_scan_ctx.scanning &&
+	    rcu_dereference_protected(local->default_scan_ctx.sdata,
+				      lockdep_is_held(&local->hw.wiphy->mtx)) == sdata)
+		return true;
+
+	for (slot = 0; slot < ARRAY_SIZE(local->parallel_scan_ctx); slot++) {
+		struct ieee80211_scan_ctx *ctx =
+			rcu_dereference_protected(local->parallel_scan_ctx[slot],
+						  lockdep_is_held(&local->hw.wiphy->mtx));
+
+		if (ctx &&
+		    rcu_dereference_protected(ctx->sdata,
+					      lockdep_is_held(&local->hw.wiphy->mtx)) ==
+		    sdata)
+			return true;
+	}
+
+	return false;
 }
 
 int __ieee80211_request_sched_scan_start(struct ieee80211_sub_if_data *sdata,
