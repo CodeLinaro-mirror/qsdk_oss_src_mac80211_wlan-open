@@ -673,7 +673,6 @@ void ath12k_wifi8_dp_peer_unregister(struct ath12k_hw *ah, struct ath12k_dp *dp,
 	spin_lock_bh(&dp_hw->peer_list_lock);
 	list_del(&dp_peer->list);
 	spin_unlock_bh(&dp_hw->peer_list_lock);
-	kref_put(&dp_peer->refcount, ath12k_wifi8_dp_peer_release);
 }
 
 void ath12k_wifi8_dp_peer_reo_cmd_flush(struct ath12k_dp *dp,
@@ -3335,6 +3334,8 @@ void ath12k_wifi8_dp_peer_tid_drop(struct ath12k_dp *dp, u8 value)
 	struct ath12k_pdev *pdev;
 	struct ath12k *ar;
 	int i, j;
+
+	ath12k_info(ab, "Set MSDU drop:%d\n", value);
 
 	for (i = 0; i < ag->num_hw; i++) {
 		ah = ath12k_ag_to_ah(ag, i);

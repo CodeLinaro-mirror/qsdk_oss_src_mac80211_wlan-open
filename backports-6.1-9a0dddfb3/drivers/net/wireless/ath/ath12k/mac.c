@@ -7573,10 +7573,6 @@ static void ath12k_mac_init_arvif(struct ath12k_vif *ahvif,
 
 	/* Initialize vap_cfg parameters to default values */
 	arvif->vap_cfg.bcn_tx_power = 255;
-	if (!ahvif->ps_timeout[_link_id])
-		ahvif->ps_timeout[_link_id] = ATH12K_GREEN_AP_PS_TIMEOUT_DEFAULT;
-	arvif->vap_cfg.ap_ps_on = ahvif->ap_ps_on[_link_id];
-	arvif->vap_cfg.ps_timeout = ahvif->ps_timeout[_link_id];
 #ifdef CPTCFG_QCN_EXTN
 	arvif->vap_cfg.he_ar_gi_ltf = IEEE80211_HE_AR_DEFAULT_LTF_SGI_COMBINATION;
 	arvif->vap_cfg.he_ar_ldpc = IEEE80211_HE_AR_LDPC_DEFAULT;
@@ -7891,10 +7887,6 @@ static void ath12k_mac_remove_link_interface(struct ieee80211_hw *hw,
 	dev_kfree_skb(arvif->probe_resp_tmpl);
 	arvif->probe_resp_tmpl = NULL;
 	spin_unlock_bh(&ar->data_lock);
-	ath12k_info(ar->ab,
-		    "mac vdev %d probe resp template freed on removal\n",
-		    arvif->vdev_id);
-
 	ath12k_debugfs_remove_interface(arvif);
 	ret = ath12k_mac_vdev_delete(ar, arvif);
 	if (ret)
@@ -8016,6 +8008,24 @@ static void ath12k_mac_unassign_link_vif(struct ath12k_link_vif *arvif)
 	/* Preserve the link stats to MLD vif in case of deletion of link vif */
 	if (dp_vif && dp_link_vif && link_id < ATH12K_DEFAULT_SCAN_LINK)
 		ath12k_mac_aggr_link_vif_to_mld_vif(arvif->ar, dp_vif, dp_link_vif);
+
+	if (!ath12k_mac_is_bridge_vdev(arvif)) {
+		wiphy_work_cancel(ah->hw->wiphy,
+				  &arvif->update_obss_color_notify_work);
+		wiphy_work_cancel(ah->hw->wiphy,
+				  &arvif->update_bcn_template_work);
+		wiphy_work_cancel(ah->hw->wiphy, &arvif->swba_work);
+		wiphy_work_cancel(ah->hw->wiphy, &arvif->uhr_cu_notify_work);
+	}
+
+	wiphy_work_cancel(ah->hw->wiphy,
+			  &arvif->peer_ch_width_switch_work);
+	wiphy_work_cancel(ah->hw->wiphy, &arvif->set_dscp_tid_work);
+	wiphy_work_cancel(ah->hw->wiphy,
+			  &arvif->update_bcn_tx_status_work);
+	wiphy_work_cancel(ah->hw->wiphy, &arvif->tpc_ie_eirp_work);
+	wiphy_work_cancel(ah->hw->wiphy,
+			  &arvif->rtt_ctx.pasn_fw_peer_create_work);
 
 	if (arvif != &ahvif->deflink)
 		kfree(arvif);
@@ -8218,23 +8228,6 @@ ath12k_mac_op_change_vif_links(struct ieee80211_hw *hw,
 			return -EINVAL;
 		}
 
-		/* Save Green AP config keyed by stable hw_link_id before tearing
-		 * down this link. mac80211 may assign a different link_id to the
-		 * same physical radio when the link is re-added (MLO link_id
-		 * renumbering), so the link_id-keyed arrays cannot survive a
-		 * teardown/re-add cycle. The hw_link_id-keyed shadow arrays are
-		 * restored in ath12k_mac_assign_link_vif() after re-add.
-		 * Reset the link_id slot to defaults so a future link assigned
-		 * the same link_id does not inherit stale config.
-		 */
-		if (arvif->ar->hw_link_id < ATH12K_GROUP_MAX_RADIO) {
-			ahvif->ap_ps_on_by_hwlink[arvif->ar->hw_link_id] =
-					ahvif->ap_ps_on[link_id];
-			ahvif->ps_timeout_by_hwlink[arvif->ar->hw_link_id] =
-					ahvif->ps_timeout[link_id];
-		}
-		ahvif->ap_ps_on[link_id] = 0;
-		ahvif->ps_timeout[link_id] = ATH12K_GREEN_AP_PS_TIMEOUT_DEFAULT;
 		ath12k_mac_remove_link_interface(hw, arvif);
 		ath12k_mac_unassign_link_vif(arvif);
 		if (!is_link_repurposed)
@@ -11620,8 +11613,6 @@ skip_pending_tx_vdev_up:
 			/* Enable GreenAP from DISABLED state */
 			ar->ap_ps_mode = ATH12K_GREEN_AP_MODE_NO_STA;
 		}
-		arvif->vap_cfg.ap_ps_on = info->ap_ps_enable;
-		ahvif->ap_ps_on[arvif->link_id] = info->ap_ps_enable;
 		ath12k_mac_ap_ps_recalc(ar);
 	}
 
@@ -12485,8 +12476,10 @@ int ath12k_mac_op_get_txpower(struct ieee80211_hw *hw,
 	if (ah->state != ATH12K_HW_STATE_ON)
 		goto err_fallback;
 
-	if (test_bit(ATH12K_FLAG_CAC_RUNNING, &ar->dev_flags))
-		return -EAGAIN;
+	if (test_bit(ATH12K_FLAG_CAC_RUNNING, &ar->dev_flags)) {
+		*dbm = ATH12K_MIN_TX_POWER/2;
+		return 0;
+	}
 
 	/* Limit the requests to Firmware for fetching the tx power */
 	if (ar->chan_tx_pwr != ATH12K_PDEV_TX_POWER_INVALID &&
@@ -19006,6 +18999,7 @@ static void ath12k_mac_update_qos_map(struct ath12k *ar, struct ath12k_link_vif 
 	u8 tid, map_id, bank_id;
 	u8 i;
 	int max_entries;
+	u8 local_map[DSCP_TID_MAP_TBL_ENTRY_SIZE];
 
 	qos_map = arvif->qos_map;
 	map_id = arvif->ahvif->map_id;
@@ -19025,6 +19019,13 @@ static void ath12k_mac_update_qos_map(struct ath12k *ar, struct ath12k_link_vif 
 		goto free_qos_map;
 	}
 
+	/* Initialise every entry to ATH12K_DSCP_TID_INVALID (0xFF) so that
+	 * the HAL only programs the entries explicitly set by the UP-range
+	 * and exception rules, leaving unset DSCP entries unchanged in
+	 * hardware.
+	 */
+	memset(local_map, ATH12K_DSCP_TID_INVALID, sizeof(local_map));
+
 	for (i = 0; i < ATH12K_MAX_TID_VALUE; i++) {
 		dscp_low = qos_map->up[i].low;
 		dscp_high = qos_map->up[i].high;
@@ -19036,7 +19037,8 @@ static void ath12k_mac_update_qos_map(struct ath12k *ar, struct ath12k_link_vif 
 		if (dscp_low == 0xFF || dscp_high == 0xFF)
 			continue;
 		for (dscp = dscp_low; dscp <= dscp_high; dscp++) {
-			ath12k_hal_tx_update_dscp_tid_map(ar->ab, map_id, dscp, tid);
+			if (dscp < DSCP_TID_MAP_TBL_ENTRY_SIZE)
+				local_map[dscp] = tid;
 		}
 	}
 
@@ -19050,9 +19052,12 @@ static void ath12k_mac_update_qos_map(struct ath12k *ar, struct ath12k_link_vif 
 					 dscp, tid, map_id, bank_id);
 			if (dscp == 0xFF)
 				continue;
-			ath12k_hal_tx_update_dscp_tid_map(ar->ab, map_id, dscp, tid);
+			if (dscp < DSCP_TID_MAP_TBL_ENTRY_SIZE)
+				local_map[dscp] = tid;
 		}
 	}
+
+	ath12k_hal_tx_update_dscp_tid_map(ar->ab, local_map, map_id);
 
 free_qos_map:
 	kfree(qos_map);
@@ -21300,6 +21305,9 @@ static int ath12k_mac_mgmt_action_frame_fill_elem(struct ath12k_link_vif *arvif,
 	u8 category, *buf, iv_len;
 	u8 action_code, dialog_token;
 	bool can_override_mld_tx = ath12k_mgmt_override_mld_tx(ar->ab);
+#ifdef CPTCFG_QCN_EXTN
+	bool is_rcsa = false;
+#endif
 
 #define MGMT_SET_LINK_AGNOSTIC(x, _skb_cb)					\
 	do {									\
@@ -21519,8 +21527,10 @@ check_rm_action_frame:
 		break;
 	default:
 #ifdef CPTCFG_QCN_EXTN
-		if (ath12k_vs_action_has_ml_link_info_ie_extn(ar, category, buf,
-							      skb->data + skb->len)) {
+		if (ath12k_vs_action_has_ml_link_info_ie_extn(ar->ab, category,
+							      buf,
+							      skb->data + skb->len,
+							      &is_rcsa)) {
 			MGMT_SET_LINK_AGNOSTIC(can_override_mld_tx, skb_cb);
 			break;
 		}
@@ -23224,21 +23234,15 @@ int ath12k_mac_vdev_create(struct ath12k *ar, struct ath12k_link_vif *arvif,
 
 	arvif->ar = ar;
 
-	/* Restore Green AP config from hw_link_id-keyed shadow if previously
-	 * configured. This corrects link_id renumbering after ML link re-add.
+	/* This is this radio's first vdev since bring-up: ar->ap_ps_state may
+	 * still read ON from before the restart, but the FW side came up
+	 * fresh with GreenAP off. Reset the cached state so the
+	 * ath12k_mac_ap_ps_recalc() below re-evaluates from scratch and
+	 * actually re-sends the WMI command, instead of treating the stale
+	 * "already ON" cache as a no-op.
 	 */
-	if (ar->hw_link_id < ATH12K_GROUP_MAX_RADIO &&
-	    arvif->link_id < IEEE80211_MLD_MAX_NUM_LINKS &&
-	    ahvif->ps_timeout_by_hwlink[ar->hw_link_id]) {
-		ahvif->ap_ps_on[arvif->link_id] =
-				ahvif->ap_ps_on_by_hwlink[ar->hw_link_id];
-		ahvif->ps_timeout[arvif->link_id] =
-				ahvif->ps_timeout_by_hwlink[ar->hw_link_id];
-		arvif->vap_cfg.ap_ps_on =
-				ahvif->ap_ps_on_by_hwlink[ar->hw_link_id];
-		arvif->vap_cfg.ps_timeout =
-				ahvif->ps_timeout_by_hwlink[ar->hw_link_id];
-	}
+	if (!ar->num_created_vdevs)
+		ar->ap_ps_state = ATH12K_AP_PS_STATE_OFF;
 
 	spin_lock_bh(&ar->ab->base_lock);
 
@@ -25133,11 +25137,64 @@ static enum wmi_phy_mode ath12k_eht_to_he_phy_mode(enum wmi_phy_mode mode)
 	}
 }
 
+static enum wmi_phy_mode ath12k_he_to_vht_phy_mode(enum wmi_phy_mode mode)
+{
+	switch (mode) {
+	case MODE_11AX_HE20:
+		return MODE_11AC_VHT20;
+	case MODE_11AX_HE40:
+		return MODE_11AC_VHT40;
+	case MODE_11AX_HE80:
+		return MODE_11AC_VHT80;
+	case MODE_11AX_HE80_80:
+		return MODE_11AC_VHT80_80;
+	case MODE_11AX_HE160:
+		return MODE_11AC_VHT160;
+	case MODE_11AX_HE20_2G:
+		return MODE_11NG_HT20;
+	case MODE_11AX_HE40_2G:
+		return MODE_11NG_HT40;
+	default:
+		return mode;
+	}
+}
+
+static enum wmi_phy_mode
+ath12k_mac_downgrade_phymode_by_bss_conf(struct ath12k *ar,
+					 enum wmi_phy_mode mode,
+					 const struct ieee80211_bss_conf *link_conf)
+{
+	enum wmi_phy_mode orig_mode = mode;
+
+	/* UHR → EHT: BSS is not using UHR (WiFi 8). */
+	if (mode >= MODE_11BN_UHR20 && !link_conf->uhr_support)
+		mode = ath12k_uhr_to_eht_phy_mode(mode);
+
+	/* EHT → HE: BSS is not using EHT (WiFi 7). */
+	if (mode >= MODE_11BE_EHT20 && !link_conf->eht_support)
+		mode = ath12k_eht_to_he_phy_mode(mode);
+
+	/* HE → VHT/HT: BSS is not using HE (WiFi 6). */
+	if (!link_conf->he_support)
+		mode = ath12k_he_to_vht_phy_mode(mode);
+
+	if (orig_mode != mode)
+		ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
+				 "[radio_idx : %u] vdev start phymode capped to %s (uhr=%d eht=%d he=%d)\n",
+				 ar->radio_idx, ath12k_mac_phymode_str(mode),
+				 link_conf->uhr_support,
+				 link_conf->eht_support,
+				 link_conf->he_support);
+
+	return mode;
+}
+
 static enum wmi_phy_mode
 ath12k_mac_check_down_grade_phy_mode(struct ath12k *ar,
 				     enum wmi_phy_mode mode,
 				     enum nl80211_band band,
-				     enum nl80211_iftype type)
+				     enum nl80211_iftype type,
+				     struct ieee80211_bss_conf *link_conf)
 {
 	struct ieee80211_sta_eht_cap *eht_cap = NULL;
 	struct ieee80211_sta_uhr_cap *uhr_cap = NULL;
@@ -25145,6 +25202,15 @@ ath12k_mac_check_down_grade_phy_mode(struct ath12k *ar,
 	int n = ar->mac.sbands[band].n_iftype_data;
 	int i;
 	struct ieee80211_sband_iftype_data *data;
+
+	/*
+	 * If the BSS is configured for a lower generation than the hardware
+	 * supports, cap the phymode to what is actually enabled. The hardware-
+	 * cap check below only reflects what the chip can do, not what the
+	 * user configured via ieee80211_mode / wifi-generation.
+	 */
+	if (link_conf)
+		mode = ath12k_mac_downgrade_phymode_by_bss_conf(ar, mode, link_conf);
 
 	if (mode < MODE_11BE_EHT20)
 		return mode;
@@ -25708,7 +25774,8 @@ ath12k_mac_vdev_start_restart(struct ath12k_link_vif *arvif,
 
 		arg.mode = ath12k_mac_check_down_grade_phy_mode(ar, arg.mode,
 								chandef->chan->band,
-								ahvif->vif->type);
+								ahvif->vif->type,
+								link_conf);
 		arg.min_power = 0;
 		arg.max_power = chandef->chan->max_power;
 		arg.max_reg_power = chandef->chan->max_reg_power;
@@ -26386,8 +26453,16 @@ static int ath12k_vdev_restart_sequence(struct ath12k_link_vif *arvif,
 beacon_tmpl_setup:
 
 	ath12k_mac_update_ru_punct_bitmap(arvif, &old_chanctx, new_ctx);
-	if (arvif->pending_tx_vdev_up)
+	if (arvif->pending_tx_vdev_up) {
+		if (!is_bridge_vdev) {
+			ret = ath12k_mac_setup_bcn_tmpl(arvif);
+			if (ret)
+				ath12k_warn(ar->ab,
+					    "failed to pre-stage bcn tmpl after vdev restart for vdev %d: %d\n",
+					    arvif->vdev_id, ret);
+		}
 		return 0;
+	}
 
 
 	ath12k_dbg_level(ar->ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
@@ -35780,16 +35855,19 @@ int ath12k_mac_op_qos_mgmt_cfg(struct ieee80211_hw *hw,
 {
 	struct ath12k_sta *ahsta = ath12k_sta_to_ahsta(sta);
 	enum ieee80211_qos_mgmt_type qm_type = qm_req->qm_type;
-	u8 link_id = ahsta->primary_link_id;
 	struct ath12k_link_sta *arsta;
 
 	lockdep_assert_wiphy(hw->wiphy);
 
-	arsta = wiphy_dereference(hw->wiphy, ahsta->link[link_id]);
+	if (sta->mlo)
+		arsta = wiphy_dereference(hw->wiphy,
+					  ahsta->link[ahsta->primary_link_id]);
+	else
+		arsta = &ahsta->deflink;
 
 	if (!arsta) {
 		ath12k_err(NULL, "QoS mgmt arsta NULL link_id %d sta %pM\n",
-			   link_id, sta->addr);
+			   ahsta->primary_link_id, sta->addr);
 		return -EINVAL;
 	}
 

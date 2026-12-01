@@ -59,6 +59,7 @@ struct ath12k_link_vif;
 
 void ath12k_rtt_init_link_vif(struct ath12k_link_vif *arvif);
 void ath12k_rtt_deinit_link_vif(struct ath12k_link_vif *arvif);
+void ath12k_rtt_deinit_link_vif_ssr(struct ath12k_link_vif *arvif);
 void ath12k_pasn_fw_peer_create_work(struct wiphy *wiphy,
 				     struct wiphy_work *work);
 int ath12k_pasn_fw_peer_create(struct ath12k_link_vif *arvif,

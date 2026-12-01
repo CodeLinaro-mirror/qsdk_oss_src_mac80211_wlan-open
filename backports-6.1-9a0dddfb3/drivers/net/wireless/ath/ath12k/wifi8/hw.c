@@ -467,12 +467,11 @@ static struct ath12k_hw_ring_mask ath12k_wifi8_hw_ring_mask_qcn9625 = {
 		0,
 		ATH12K_RX_PEER_TELEMETRY_RING_MASK
 	},
-	/* Group 14 */
 	.tx_stream_telemetry = {
 		0, 0, 0, 0,
 		0, 0, 0, 0,
 		0, 0, 0, 0,
-		0, 0,
+		0,
 		ATH12K_TX_STREAM_TELEMETRY_RING_MASK
 	},
 	/* Group 17 */
@@ -669,6 +668,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -817,6 +822,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -961,6 +972,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -1106,6 +1123,12 @@ static struct ath12k_hw_params ath12k_wifi8_hw_params[] = {
 		.cfr_stream_buf_size = ATH12K_CFR_HEADER_LEN(HAL_MAX_UL_MU_USERS) +
 					(CFR_HDR_MAX_LEN_WORDS_QCN9625 * 4) +
 					CFR_DATA_MAX_LEN_QCN9625,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support = true,
+		.wifi_radar_dma_hdr_size = ATH12K_WIFI_RADAR_DMA_HDR_SIZE,
+		.wifi_radar_num_stream_bufs = ATH12K_WIFI_RADAR_NUM_STREAM_BUFS,
+		.wifi_radar_stream_buf_size = ATH12K_WIFI_RADAR_STREAM_BUF_SIZE,
+#endif
 		.mlo_3_link_tx_support = true,
 		.board_magic = "QCA-ATH12K-BOARD",
 		.ext_irq_grp_num_max = ATH12K_EXT_IRQ_GRP_NUM_MAX,
@@ -1121,7 +1144,10 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 {
 	struct ieee80211_mgmt *mgmt = (struct ieee80211_mgmt *)skb->data;
 	const u8 *buf = (u8 *)&mgmt->u.action;
-	u8 category, action_code, iv_len;
+	u8 category, iv_len;
+#ifdef CPTCFG_QCN_EXTN
+	bool is_rcsa = false;
+#endif
 
 	/* Offset by iv_len if it is a protected frame */
 	if (ieee80211_has_protected(mgmt->frame_control)) {
@@ -1143,11 +1169,10 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 	}
 
 	category = *buf++;
-	action_code = *buf++;
 
 	switch (category) {
 	case WLAN_CATEGORY_SPECTRUM_MGMT:
-		if (action_code == WLAN_ACTION_SPCT_CHL_SWITCH) {
+		if (*buf == WLAN_ACTION_SPCT_CHL_SWITCH) {
 			bool ml_link = ath12k_mgmt_has_ml_link_info_ie(ab, skb);
 
 			ath12k_dbg_level(ab, ATH12K_DBG_MAC, ATH12K_DBG_L1,
@@ -1158,7 +1183,7 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 		break;
 
 	case WLAN_CATEGORY_PROTECTED_EHT:
-		switch (action_code) {
+		switch (*buf) {
 		case WLAN_PROTECTED_EHT_ACTION_ML_OP_UPDATE_REQ:
 		case WLAN_PROTECTED_EHT_ACTION_ML_OP_UPDATE_RESP:
 			fallthrough;
@@ -1177,7 +1202,7 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 	case WLAN_CATEGORY_RADIO_MEASUREMENT:
 		return false;
 	case WLAN_CATEGORY_WNM:
-		switch (action_code) {
+		switch (*buf) {
 		case WLAN_WNM_ACTION_EVENT_REQ:
 		case WLAN_WNM_ACTION_EVENT_RESP:
 		case WLAN_WNM_ACTION_DIAGNOSTIC_REQ:
@@ -1189,7 +1214,7 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 		}
 		break;
 	case WLAN_CATEGORY_PROTECTED_UHR: {
-		u8 type = *(++buf);
+		u8 type = *(buf + 2);
 
 		if (type == IEEE80211_UHR_LINK_RECONF_TYPE_ST_EXEC)
 			return false;
@@ -1198,6 +1223,14 @@ static bool ath12k_wifi8_mac_is_mgmt_action_link_agnostic(struct ath12k_base *ab
 		break;
 	}
 	default:
+#ifdef CPTCFG_QCN_EXTN
+		if (!ath12k_vs_action_has_ml_link_info_ie_extn(ab, category,
+							       buf,
+							       skb->data + skb->len,
+							       &is_rcsa) &&
+		    is_rcsa)
+			return false;
+#endif
 		/* Extend as per feature addition */
 		break;
 	}
@@ -2399,6 +2432,9 @@ ath12k_mem_profile_based_param_wifi8[] = {
 		.monitor_support		= true,
 		.cfr_support			= true,
 		.spectral_support		= true,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support		= true,
+#endif
 		.tx_monitor_support		= true,
 		.dp_params = {
 			.rxdma_buf_ring_size		= 8192,
@@ -2444,6 +2480,9 @@ ath12k_mem_profile_based_param_wifi8[] = {
 		.monitor_support		= true,
 		.cfr_support			= true,
 		.spectral_support		= true,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support		= true,
+#endif
 		.tx_monitor_support		= true,
 		.dp_params = {
 			.rxdma_buf_ring_size		= 8192,
@@ -2489,6 +2528,9 @@ ath12k_mem_profile_based_param_wifi8[] = {
 		.monitor_support		= true,
 		.cfr_support			= false,
 		.spectral_support		= false,
+#ifdef CPTCFG_QCN_EXTN
+		.wifi_radar_support		= false,
+#endif
 		.tx_monitor_support		= false,
 		.dp_params = {
 			.rxdma_buf_ring_size		= 2048,

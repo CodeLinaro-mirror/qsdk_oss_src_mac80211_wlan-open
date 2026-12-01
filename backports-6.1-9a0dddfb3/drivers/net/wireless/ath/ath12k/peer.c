@@ -666,12 +666,15 @@ void ath12k_peer_cleanup(struct ath12k *ar, u32 vdev_id)
 	}
 }
 
-static int ath12k_peer_delete_send(struct ath12k *ar, u32 vdev_id, const u8 *addr,
+static int ath12k_peer_delete_send(struct ath12k_link_vif *arvif,
+				   const u8 *addr,
 				   u32 mlo_hw_link_id_bitmap,
 				   struct ath12k_sta *ahsta, int link_id,
 				   bool peer_delete_send_mlo_hw_bitmap)
 {
+	struct ath12k *ar = arvif->ar;
 	struct ath12k_base *ab = ar->ab;
+	u32 vdev_id = arvif->vdev_id;
 	struct ieee80211_sta *sta = NULL;
 	const u8 *mld_addr = NULL;
 	int ret;
@@ -705,7 +708,7 @@ static int ath12k_peer_delete_send(struct ath12k *ar, u32 vdev_id, const u8 *add
 			    "Tx completion for deauth disassoc %pM ret:%d\n",
 			    addr, ret);
 
-	ret = ath12k_wmi_send_peer_delete_cmd(ar, addr, vdev_id,
+	ret = ath12k_wmi_send_peer_delete_cmd(arvif, addr,
 					      mlo_hw_link_id_bitmap,
 					      peer_delete_send_mlo_hw_bitmap);
 
@@ -799,7 +802,7 @@ static int __ath12k_peer_delete(struct ath12k *ar, struct ath12k_link_vif *arvif
 	}
 
 	if (!skip_peer_del) {
-		ret = ath12k_peer_delete_send(ar, arvif->vdev_id, addr,
+		ret = ath12k_peer_delete_send(arvif, addr,
 					      mlo_hw_link_id_bitmap, ahsta,
 					      link_id, peer_delete_send_mlo_hw_bitmap);
 		if (ret)
@@ -1107,7 +1110,7 @@ int ath12k_peer_dp_cp_link_peer_delete(struct ath12k_link_vif *arvif,
 		goto exit;
 	}
 
-	ret = ath12k_peer_delete_send(ar, arvif->vdev_id, addr,
+	ret = ath12k_peer_delete_send(arvif, addr,
 				      mlo_hw_link_id_bitmap, ahsta,
 				      link_id, peer_delete_send_mlo_hw_bitmap);
 	if (ret) {

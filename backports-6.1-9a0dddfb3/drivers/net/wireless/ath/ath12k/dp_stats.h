@@ -1239,6 +1239,67 @@ struct ath12k_stats_feat {
 	bool feat_tx_mon_stats;
 	bool feat_mac80211;
 	bool feat_ext_rate_link;
+	bool feat_reo_queue_stats;
+};
+
+/**
+ * struct ath12k_reo_queue_stats - REO queue stats snapshot for one TID
+ * @valid: Whether this TID's stats are valid (callback succeeded)
+ * @tid: TID number
+ * @qs: REO queue stats from HAL GET_QUEUE_STATS response
+ * @qs_1k: REO queue 1k stats when applicable
+ * @has_1k: true when 1k stats are applicable
+ */
+struct ath12k_reo_queue_stats {
+	bool valid;
+	u8 tid;
+	struct hal_reo_status_queue_stats qs;
+	/* 1K-window bitmap bits 288..1023 (valid when has_1k=true) */
+	struct hal_reo_status_queue_1k_stats qs_1k;
+	bool has_1k;
+};
+
+/**
+ * struct ath12k_reo_stats_req - Heap-owned request tracking all
+ *   callback-visible state for one ath12k_telemetry_get_peer_reo_queue_stats()
+ *   call.  Allocating this on the heap (instead of the caller's stack)
+ *   ensures that late-arriving callbacks after a 500 ms timeout never
+ *   access freed memory.
+ *
+ * @done:      Completion signalled by the last callback (normal path)
+ * @pending:   Counts outstanding HW callbacks; last callback signals @done
+ * @abandoned: Set by the waiter on timeout; last callback frees @req
+ * @out:       Per-TID stats output array; callbacks write here
+ */
+struct ath12k_reo_stats_req {
+	struct completion             done;
+	atomic_t                      pending;
+	refcount_t                    refs; /* 1(waiter)+1(all CBs); last drops kfrees */
+	struct ath12k_reo_queue_stats out[ATH12K_DATA_TID_MAX];
+};
+
+/**
+ * struct ath12k_telemetry_reo_tid_ctx - Per-TID context for async REO
+ *   queue stats collection via ath12k_dp_arch_reo_cmd_send().
+ *
+ * The context is copied (shallow) into dp_cmd->u via memcpy.  All
+ * pointer members must therefore point to objects whose lifetime
+ * extends until the last callback fires.  @req is heap-allocated
+ * and owns @stats, @pending, and @done, guaranteeing this invariant.
+ *
+ * @tid:     TID number for this request
+ * @stats:   Points to req->out[tid] (output slot owned by req)
+ * @pending: Points to req->pending (atomic counter owned by req)
+ * @done:    Points to req->done (completion owned by req)
+ * @req:     The heap-allocated request; freed by the last callback
+ *           (timeout path) or by the waiter (normal completion path)
+ */
+struct ath12k_telemetry_reo_tid_ctx {
+	u8 tid;
+	struct ath12k_reo_queue_stats *stats;
+	atomic_t *pending;
+	struct completion *done;
+	struct ath12k_reo_stats_req *req;
 };
 
 struct ath12k_telemetry_command {

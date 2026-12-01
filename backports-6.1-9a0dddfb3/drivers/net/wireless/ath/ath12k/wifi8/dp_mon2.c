@@ -926,16 +926,13 @@ ath12k_wifi8_dp_mon_calculate_hdrlen(struct sk_buff *mpdu, u32 *msdu_llc_len,
 	if (unlikely(!hdr_desc))
 		return hdr_len;
 
-	hdr_len = sizeof(struct ieee80211_hdr_3addr);
 	hdr = (struct ieee80211_hdr *)hdr_desc;
 	fc = hdr->frame_control;
-	if (ieee80211_has_a4(fc))
-		hdr_len += 6;
+	hdr_len = ieee80211_hdrlen(fc);
 
 	if (ieee80211_is_data_qos(fc)) {
 		u8 *qos_hdr = ieee80211_get_qos_ctl(hdr);
 
-		hdr_len += 2;
 		if (*qos_hdr & IEEE80211_QOS_CTL_A_MSDU_PRESENT)
 			*is_amsdu = true;
 	}
@@ -952,9 +949,6 @@ ath12k_wifi8_dp_mon_calculate_hdrlen(struct sk_buff *mpdu, u32 *msdu_llc_len,
 		if (iv[3] & ATH12K_DP_MON_KEYIV)
 			hdr_len += IEEE80211_WEP_ICV_LEN;
 	}
-
-	if (ieee80211_has_order(fc))
-		hdr_len += IEEE80211_HT_CTL_LEN;
 
 	*msdu_llc_len = ATH12K_DP_MON_LLC_SIZE + ATH12K_DP_MON_SNAP_SIZE;
 	if (*is_amsdu)
@@ -2447,7 +2441,7 @@ int ath12k_wifi8_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 					     const struct ath12k_ext_mon_config *req)
 {
 	struct ath12k_pdev_mon_dp *dp_mon_pdev;
-	const struct ath12k_ext_mon_filter_config *fc = NULL;
+	const struct ath12k_ext_mon_filter_config *fc;
 	int ret = 0;
 
 	dp_mon_pdev = dp_pdev->dp_mon_pdev;
@@ -2465,6 +2459,28 @@ int ath12k_wifi8_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 	}
 
 	if (req->cmd_type == ATH12K_EXT_MON_CMD_TYPE_SET_FILTER) {
+		fc = &req->filter;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->all_peer);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->all_neighbor);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->target_peer);
+		if (ret)
+			return ret;
+
+		ret = ath12k_dp_ext_mon_validate_subtype_mask(dp_pdev->dp,
+							      &fc->target_neighbor);
+		if (ret)
+			return ret;
+
 		if (req->filter.all_peer.data_mpdu_tlv.tlv_configured ||
 		    req->filter.target_peer.data_mpdu_tlv.tlv_configured) {
 			if (req->direction == QCA_VENDOR_EXT_MON_DIRECTION_TX) {
@@ -2493,9 +2509,6 @@ int ath12k_wifi8_dp_ext_mon_validate_request(struct ath12k_pdev_dp *dp_pdev,
 		 * never reads status_filter[], so silently accepting it on RX
 		 * would give the impression it did something. Reject instead.
 		 */
-
-		fc = &req->filter;
-
 		if (req->direction == QCA_VENDOR_EXT_MON_DIRECTION_RX &&
 		    (ath12k_dp_ext_mon_is_status_filter_set(&fc->all_peer) ||
 		     ath12k_dp_ext_mon_is_status_filter_set(&fc->all_neighbor) ||

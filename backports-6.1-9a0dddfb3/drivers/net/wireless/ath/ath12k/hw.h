@@ -402,6 +402,12 @@ struct ath12k_hw_params {
 	u32 cfr_dma_hdr_size;
 	u32 cfr_num_stream_bufs;
 	u32 cfr_stream_buf_size;
+#ifdef CPTCFG_QCN_EXTN
+	bool wifi_radar_support;
+	u32 wifi_radar_dma_hdr_size;
+	u32 wifi_radar_num_stream_bufs;
+	u32 wifi_radar_stream_buf_size;
+#endif
 	bool mlo_3_link_tx_support;
 	bool quad_ring_monitor_support;
 	const char *board_magic;

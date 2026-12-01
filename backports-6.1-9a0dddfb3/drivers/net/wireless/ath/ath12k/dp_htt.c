@@ -2171,7 +2171,6 @@ static int ath12k_htt_pull_ppdu_stats(struct ath12k_base *ab,
 		trace_ath12k_htt_ppdu_stats(ar, skb->data, len);
 		ath12k_htt_ppdu_pktlog_process(ar, (u8 *)skb->data, skb->len);
 	}
-	rcu_read_unlock();
 
 	spin_lock_bh(&dp_pdev->ppdu_list_lock);
 
@@ -2189,6 +2188,7 @@ static int ath12k_htt_pull_ppdu_stats(struct ath12k_base *ab,
 	}
 
 	spin_unlock_bh(&dp_pdev->ppdu_list_lock);
+	rcu_read_unlock();
 exit:
 	return ret;
 }

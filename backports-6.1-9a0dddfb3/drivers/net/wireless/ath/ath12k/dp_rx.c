@@ -465,7 +465,10 @@ static void ath12k_dp_rx_enqueue_free(struct ath12k_dp *dp,
 
 			end = rx_desc->vaddr + DP_RX_BUFFER_SIZE;
 			ath12k_core_dmac_inv_range(rx_desc->vaddr, end);
-			IPA_SET_RX_BUF_SMMU_UNMAP(dp->ab, skb, false);
+
+			/* Only PPE pool buffers are mapped into the IPA SMMU */
+			if (rx_desc->is_ppe_desc == DP_RX_PPE_POOL)
+				IPA_SET_RX_BUF_SMMU_UNMAP(dp->ab, skb, false);
 			ATH12K_DMA_UNMAP_SINGLE(dp->dev, rx_desc->paddr,
 						DP_RX_BUFFER_SIZE, DMA_FROM_DEVICE);
 
@@ -500,11 +503,19 @@ static void ath12k_dp_rx_enqueue_free(struct ath12k_dp *dp,
 static struct sk_buff *ath12k_dp_alloc_rx_skb(struct ath12k_base *ab,
 					      struct ath12k_rx_desc_info *rx_desc)
 {
+	struct ath12k_dp *dp = ath12k_ab_to_dp(ab);
 	unsigned long pg_offset;
 	struct sk_buff *skb;
 
-	if (rx_desc->is_ppe_desc != DP_RX_PPE_POOL)
+	/* SFE buffers stay on the host datapath: use the IPA page_pool when
+	 * it exists (CUMAC chip, dp_gro_rx_buf_enable) so GRO can merge
+	 * them into nr_frags.
+	 */
+	if (rx_desc->is_ppe_desc != DP_RX_PPE_POOL) {
+		if (dp->ipa_rx_pool)
+			return ath12k_dp_ipa_rx_pool_alloc_skb(dp);
 		return ath12k_dp_alloc_skb(DP_RX_BUFFER_SIZE);
+	}
 
 	skb = alloc_skb(ATH12K_IPA_DP_RX_BUF_SIZE, GFP_ATOMIC);
 	if (unlikely(!skb))

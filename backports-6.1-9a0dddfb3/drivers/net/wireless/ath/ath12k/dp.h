@@ -701,7 +701,8 @@ struct rx_flow_info {
 	u8 ring_id;
 	u8 is_addr_ipv4	:1,
 	   use_ppe	:1,
-	   drop		:1;
+	   drop		:1,
+	   force_full_packet :1;
 };
 
 struct ath12k_rx_smd_ctx_per_tid {
@@ -976,6 +977,7 @@ struct ath12k_dp_arch_ops {
 	int (*get_coredump_seg_count)(struct ath12k_dp *dp);
 	int (*get_coredump_segs)(struct ath12k_dp *dp,
 				 struct ath12k_dump_segment *seg_arr, int max_segs);
+	void (*dp_peer_release)(struct kref *ref);
 	void (*peer_tid_drop)(struct ath12k_dp *dp, u8 value);
 };
 
@@ -1177,6 +1179,8 @@ struct ath12k_dp {
 	struct dp_rxdma_ring rx_refill_buf_ring;
 #ifdef CPTCFG_EXT_IPA_OFFLOAD
 	struct dp_rxdma_ring rx_refill_buf_ring2;
+	/* SFE RX page_pool; NULL on partner chips or when disabled by INI */
+	struct ath12k_dp_ipa_rx_pool *ipa_rx_pool;
 #endif
 	struct dp_srng rx_mac_buf_ring[MAX_RXDMA_PER_PDEV];
 	struct dp_srng rxdma_err_dst_ring[MAX_RXDMA_PER_PDEV];
@@ -1643,6 +1647,13 @@ ath12k_dp_arch_peer_reo_cmd_flush(struct ath12k_dp *dp,
 {
 	if (dp->arch_ops->dp_peer_reo_cmd_flush)
 		dp->arch_ops->dp_peer_reo_cmd_flush(dp, peer_id);
+}
+
+static inline void
+ath12k_dp_arch_peer_release(struct ath12k_dp *dp, struct kref *ref)
+{
+	if (dp->arch_ops->dp_peer_release)
+		kref_put(ref, dp->arch_ops->dp_peer_release);
 }
 
 static inline void
@@ -2281,6 +2292,18 @@ void ath12k_dp_ppeds_tx_cmem_init(struct ath12k_base *ab);
 int ath12k_dp_ppe_rxole_rxdma_cfg(struct ath12k_base *ab);
 void ath12k_dp_increment_bank_num_users(struct ath12k_dp *dp,
 					int bank_id);
+#endif
+
+/* SFE RX page_pool lives in qcn_extns/ipa (dp_ipa_pub.h) */
+#ifndef CPTCFG_EXT_IPA_OFFLOAD
+static inline int ath12k_dp_ipa_rx_pool_create(struct ath12k_dp *dp)
+{
+	return 0;
+}
+
+static inline void ath12k_dp_ipa_rx_pool_destroy(struct ath12k_dp *dp)
+{
+}
 #endif
 
 #ifdef CPTCFG_QCN_EXTN

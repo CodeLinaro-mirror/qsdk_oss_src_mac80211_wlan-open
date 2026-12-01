@@ -332,6 +332,8 @@ static void ath12k_wifi8_dp_umac_free(struct ath12k_dp *dp)
 				    HAL_WBM_IDLE_LINK, &dp->wbm_idle_ring);
 	ath12k_wbm_idle_ring_cleanup(ab);
 	ath12k_dp_cc_rx_free(ab);
+	/* After cc_rx_free(): every RX skb is back before the pool goes */
+	ath12k_dp_ipa_rx_pool_destroy(dp);
 	ath12k_dp_bank_profiles_free(ab);
 
 	dp_wifi8->alloc_done = false;
@@ -498,6 +500,13 @@ static int ath12k_wifi8_dp_umac_alloc(struct ath12k_dp *dp)
 		goto fail_link_desc_cleanup;
 	}
 
+	/* CUMAC only: SFE RX buffers may come from the IPA page_pool.
+	 * Must precede the initial RX fill in umac_init.
+	 */
+	ret = ath12k_dp_ipa_rx_pool_create(dp);
+	if (ret)
+		goto fail_dp_cc_rx_free;
+
 	ret = ath12k_dp_bank_profiles_alloc(ab);
 	if (ret) {
 		ath12k_warn(ab, "failed to setup bank profiles %d\n", ret);
@@ -577,6 +586,7 @@ fail_dp_bank_profiles_free:
 
 fail_dp_cc_rx_free:
 	ath12k_dp_cc_rx_free(ab);
+	ath12k_dp_ipa_rx_pool_destroy(dp);
 
 fail_link_desc_cleanup:
 	ath12k_dp_link_desc_cleanup(ab, dp->link_desc_banks,
@@ -1886,6 +1896,7 @@ static struct ath12k_dp_arch_ops ath12k_wifi8_dp_arch_ops = {
 	.peer_rx_tid_svld_reset = ath12k_wifi8_peer_rx_tid_svld_reset,
 	.get_coredump_seg_count = ath12k_wifi8_dp_get_coredump_seg_count,
 	.get_coredump_segs = ath12k_wifi8_dp_get_coredump_segs,
+	.dp_peer_release = ath12k_wifi8_dp_peer_release,
 	.peer_tid_drop = ath12k_wifi8_dp_peer_tid_drop,
 };
 

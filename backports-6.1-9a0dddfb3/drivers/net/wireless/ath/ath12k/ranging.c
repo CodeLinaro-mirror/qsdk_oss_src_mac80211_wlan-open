@@ -635,8 +635,7 @@ int ath12k_pasn_fw_peer_delete(struct ath12k_link_vif *arvif,
 			}
 		}
 
-		ret = ath12k_wmi_send_peer_delete_cmd(ar, peer_addr,
-						      arvif->vdev_id, 0, false);
+		ret = ath12k_wmi_send_peer_delete_cmd(arvif, peer_addr, 0, false);
 		if (ret) {
 			ath12k_warn(ar->ab,
 				    "failed to delete RTT PASN fw peer %pM vdev %u: %d\n",
@@ -907,6 +906,28 @@ void ath12k_rtt_deinit_link_vif(struct ath12k_link_vif *arvif)
 	wiphy_work_cancel(ath12k_ar_to_hw(arvif->ar)->wiphy,
 			  &arvif->rtt_ctx.pasn_fw_peer_create_work);
 	ath12k_rtt_pasn_peer_delete_all(arvif);
+}
+
+void ath12k_rtt_deinit_link_vif_ssr(struct ath12k_link_vif *arvif)
+{
+	struct ath12k_dp_hw *dp_hw;
+	struct ath12k_rtt_pasn_peer *peer, *tmp;
+
+	if (!arvif->ar)
+		return;
+
+	dp_hw = &arvif->ar->ah->dp_hw;
+
+	wiphy_work_cancel(ath12k_ar_to_hw(arvif->ar)->wiphy,
+			  &arvif->rtt_ctx.pasn_fw_peer_create_work);
+
+	spin_lock_bh(&arvif->rtt_ctx.pasn_peer_lock);
+	list_for_each_entry_safe(peer, tmp, &arvif->rtt_ctx.pasn_peer_list, list) {
+		ath12k_pasn_peer_sta_id_free(dp_hw, peer->peer_id, peer->sta_id);
+		list_del(&peer->list);
+		kfree(peer);
+	}
+	spin_unlock_bh(&arvif->rtt_ctx.pasn_peer_lock);
 }
 
 void ath12k_rtt_reconfig_responder_role(struct ath12k *ar)

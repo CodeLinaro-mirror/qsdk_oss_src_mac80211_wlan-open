@@ -288,6 +288,9 @@ struct ath12k_mem_profile_based_param {
 	bool monitor_support;
 	bool cfr_support;
 	bool spectral_support;
+#ifdef CPTCFG_QCN_EXTN
+	bool wifi_radar_support;
+#endif
 	bool tx_monitor_support;
 	struct ath12k_dp_params dp_params;
 };
@@ -923,8 +926,6 @@ struct ath12k_vap_cfg {
 	u32 vht_sgimask;
 	u32 vht80_rate;
 	u32 dis_lpi_ant_optimize;
-	enum ath12k_green_ap_mode ap_ps_on;
-	u32 ps_timeout;
 	/* Per-link EHT OFDMA/TXBF override */
 	bool eht_dl_ofdma_configured;
 	bool eht_dl_ofdma;
@@ -1409,20 +1410,6 @@ struct ath12k_vif {
 	struct ath12k_link_vif deflink;
 	struct ath12k_link_vif __rcu *link[ATH12K_NUM_MAX_LINKS];
 	struct ath12k_vif_cache *cache[IEEE80211_MLD_MAX_NUM_LINKS];
-	/* Per-link Green AP config indexed by transient IEEE link_id.
-	 * Updated on every SET operation and cleared when the link is removed.
-	 * Used to propagate the current configuration into a newly initialised
-	 * arvif during link creation.
-	 */
-	enum ath12k_green_ap_mode ap_ps_on[ATH12K_NUM_MAX_LINKS];
-	u32 ps_timeout[ATH12K_NUM_MAX_LINKS];
-	/* Per-radio Green AP config indexed by stable hardware radio index
-	 * (ar->hw_link_id).  Written on SET and on link removal so that the
-	 * configuration survives ML link teardown and re-add, where the
-	 * IEEE link_id assigned to a radio may change between cycles.
-	 */
-	enum ath12k_green_ap_mode ap_ps_on_by_hwlink[ATH12K_GROUP_MAX_RADIO];
-	u32 ps_timeout_by_hwlink[ATH12K_GROUP_MAX_RADIO];
 	/* indicates bitmap of link vif created in FW */
 	u32 links_map;
 	u8 last_scan_link;
