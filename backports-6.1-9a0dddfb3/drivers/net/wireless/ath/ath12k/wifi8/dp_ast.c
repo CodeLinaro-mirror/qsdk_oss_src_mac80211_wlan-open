@@ -944,6 +944,11 @@ int ath12k_dp_ast_entry_create(struct ath12k_dp_hw_group *dp_hw_grp,
 		/* Check if a previous delete operation is in progress */
 		sw_ast_entry = ath12k_dp_get_sw_ast_entry_by_index(dp_hw_grp, ast_index);
 		if (sw_ast_entry) {
+			if (!(sw_ast_entry->ast_entry_flags &
+			      ATH12K_AST_ENTRY_IS_VALID)) {
+				ast_index++;
+				continue;
+			}
 			ast_stats->delete_in_progress++;
 			ret = -EBUSY;
 			goto error_handle;
