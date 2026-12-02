@@ -72,6 +72,37 @@ static bool ieee80211_can_create_new_chanctx(struct ieee80211_local *local,
 	       ieee80211_max_num_channels(local, radio_idx);
 }
 
+/*
+ * Return true if radio_idx already has an active chanctx (REPLACE_NONE or
+ * WILL_BE_REPLACED).  REPLACES_OTHER is excluded because that is the new
+ * in-flight target chanctx of an in-progress replace — it lives on the same
+ * radio but is not yet the operative context and must remain findable via
+ * ieee80211_find_reservation_chanctx() for co-links to join.
+ *
+ * Used to prevent ieee80211_new_chanctx() from creating a second independent
+ * chanctx on a radio that already owns one, which would put two REPLACE_NONE
+ * contexts on the same single-channel radio and corrupt the reservation state
+ * machine (e.g. CSA to same frequency with a different puncture bitmap).
+ */
+static bool ieee80211_radio_has_chanctx(struct ieee80211_local *local,
+					int radio_idx)
+{
+	struct ieee80211_chanctx *ctx;
+
+	lockdep_assert_wiphy(local->hw.wiphy);
+
+	if (radio_idx < 0)
+		return false;
+
+	list_for_each_entry(ctx, &local->chanctx_list, list) {
+		if (ctx->conf.radio_idx == radio_idx &&
+		    ctx->replace_state != IEEE80211_CHANCTX_REPLACES_OTHER)
+			return true;
+	}
+
+	return false;
+}
+
 struct ieee80211_link_data *
 ieee80211_chanctx_find_monitor_link(struct ieee80211_chanctx *ctx)
 {
@@ -1458,10 +1489,11 @@ int ieee80211_link_reserve_chanctx(struct ieee80211_link_data *link,
 		if (ieee80211_can_create_new_chanctx(local, -1) &&
 		    ieee80211_find_available_radio(local, chanreq,
 						   sdata->wdev.radio_mask,
-						   &radio_idx))
+						   &radio_idx)) {
+			WARN_ON(ieee80211_radio_has_chanctx(local, radio_idx));
 			new_ctx = ieee80211_new_chanctx(local, chanreq, mode,
 							false, radio_idx);
-		else
+		} else
 			new_ctx = ieee80211_replace_chanctx(local, chanreq,
 							    mode, curr_ctx);
 		if (IS_ERR(new_ctx))
@@ -2268,6 +2300,11 @@ int _ieee80211_link_use_channel(struct ieee80211_link_data *link,
 	} else {
 		radio_idx = cfg80211_get_hw_idx_by_chan(sdata->wdev.wiphy,
 							chanreq->oper.chan);
+		if (!assign_on_failure &&
+		    ieee80211_radio_has_chanctx(local, radio_idx)) {
+			ret = -EINVAL;
+			goto out;
+		}
 		ctx = ieee80211_new_chanctx(local, chanreq, mode,
 					    assign_on_failure, radio_idx);
 	}
