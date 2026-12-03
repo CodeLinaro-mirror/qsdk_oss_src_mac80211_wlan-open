@@ -11144,6 +11144,16 @@ static int ath12k_vendor_get_wifi_config_handler(struct wiphy *wiphy,
 				return ret;
 			}
 			break;
+		case QCA_NL80211_VENDOR_SUBCMD_QCN_BOARD_ID_SUPP:
+#ifdef CPTCFG_QCN_EXTN
+			ret = ath12k_vendor_get_wifi_config_handler_extn(wiphy,
+									 tb, &value);
+#endif /* CPTCFG_QCN_EXTN */
+			if (ret) {
+				ath12k_err(NULL, "Failed to get QCN board_id\n");
+				return ret;
+			}
+			break;
 		case ACFG_PARAM_RADIO_SCAN_BLANKING_MODE:
 #ifdef CPTCFG_QCN_EXTN
 			ret = ath12k_vendor_get_scan_blanking_mode_extn(wiphy, &value);
@@ -11174,6 +11184,16 @@ static int ath12k_vendor_get_wifi_config_handler(struct wiphy *wiphy,
 				goto err;
 			}
 			goto send_reply;
+		case QCA_NL80211_VENDOR_SUBCMD_QCN_BOARD_ID_SUPP: {
+			__le16 bid = cpu_to_le16((u16)value);
+
+			if (nla_put(skb, QCA_WLAN_VENDOR_ATTR_CONFIG_GENERIC_DATA,
+				    sizeof(bid), &bid)) {
+				ret = -EINVAL;
+				goto err;
+			}
+			goto send_reply;
+		}
 		default:
 			break;
 		}
