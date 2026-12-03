@@ -1053,14 +1053,8 @@ static int ath12k_tcl_idle_check(struct ath12k_base *ab)
 					     HAL_TCL_RING_HALT_STAT_MASK);
 
 	/* TCL is idle */
-	if (!tcl_not_idle) {
-		if (halt_stat == HAL_TCL_RING_HALT_STAT_MASK)
-			return 0;
-		ath12k_err(ab, "TCL is idle but HALT_STAT mismatch (expected:0x%lx got:0x%x)",
-			   HAL_TCL_RING_HALT_STAT_MASK, halt_stat);
-		ATH12K_CUMAC_RESET_ERR_INC(ab, tcl_idle_fail);
-		return -EINVAL;
-	}
+	if (!tcl_not_idle)
+		return 0;
 
 	/* TCL is not idle */
 	if (halt_stat == HAL_TCL_RING_HALT_STAT_MASK) {
