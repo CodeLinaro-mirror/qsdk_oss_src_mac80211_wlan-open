@@ -1243,36 +1243,21 @@ void __cfg80211_scan_done(struct wiphy *wiphy, struct wiphy_work *wk)
 	___cfg80211_scan_done(wiphy_to_rdev(wiphy), true);
 }
 
-/**
- * cfg80211_parallel_scan_abort - synchronously complete all pending parallel
- *   scan requests during teardown.
- *
- * Must be called with the wiphy mutex held.  Cancels any queued
- * parallel_scan_done_wk and runs its body inline so that dev_put() is
- * guaranteed to happen before the caller returns (and therefore before
- * unregister_netdevice() is reached during rmmod).
- */
-void cfg80211_parallel_scan_abort(struct wiphy *wiphy)
+static void
+___cfg80211_parallel_scan_done(struct cfg80211_registered_device *rdev,
+			       struct wireless_dev *only_wdev)
 {
-	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
 	int slot;
 
 	lockdep_assert_held(&rdev->wiphy.mtx);
 
-	/* Cancel any work that was queued but has not run yet. */
-	wiphy_work_cancel(wiphy, &rdev->parallel_scan_done_wk);
-
-	/*
-	 * Run the completion body synchronously for every notified request so
-	 * that dev_put() is called before the caller proceeds to remove
-	 * interfaces (which calls unregister_netdevice).
-	 */
 	for (slot = 0; slot < ARRAY_SIZE(rdev->parallel_scan_reqs); slot++) {
 		struct cfg80211_scan_request *req = rdev->parallel_scan_reqs[slot];
 		struct wireless_dev *wdev;
 		struct sk_buff *msg;
 
-		if (!req || !req->notified)
+		if (!req || !req->notified ||
+		    (only_wdev && req->wdev != only_wdev))
 			continue;
 
 		wdev = req->wdev;
@@ -1297,47 +1282,66 @@ void cfg80211_parallel_scan_abort(struct wiphy *wiphy)
 		nl80211_send_scan_msg(rdev, msg);
 	}
 }
-EXPORT_SYMBOL(cfg80211_parallel_scan_abort);
 
-void cfg80211_parallel_scan_done_work(struct wiphy *wiphy,
-				      struct wiphy_work *wk)
+static void __cfg80211_parallel_scan_abort(struct wiphy *wiphy,
+					   struct wireless_dev *only_wdev)
 {
-	struct cfg80211_registered_device *rdev =
-		container_of(wk, struct cfg80211_registered_device,
-			     parallel_scan_done_wk);
+	struct cfg80211_registered_device *rdev = wiphy_to_rdev(wiphy);
 	int slot;
 
 	lockdep_assert_held(&rdev->wiphy.mtx);
 
-	for (slot = 0; slot < ARRAY_SIZE(rdev->parallel_scan_reqs); slot++) {
-		struct cfg80211_scan_request *req = rdev->parallel_scan_reqs[slot];
-		struct wireless_dev *wdev;
-		struct sk_buff *msg;
+	/* Cancel any work that was queued but has not run yet. */
+	wiphy_work_cancel(wiphy, &rdev->parallel_scan_done_wk);
 
-		if (!req || !req->notified)
-			continue;
+	/* Drain notified requests before interface teardown can unregister them. */
+	___cfg80211_parallel_scan_done(rdev, only_wdev);
 
-		wdev = req->wdev;
+	if (only_wdev) {
+		for (slot = 0; slot < ARRAY_SIZE(rdev->parallel_scan_reqs); slot++) {
+			struct cfg80211_scan_request *req =
+				rdev->parallel_scan_reqs[slot];
 
-		if (wdev->netdev)
-			cfg80211_sme_scan_done(wdev->netdev);
-
-		if (!req->info.aborted &&
-		    req->flags & NL80211_SCAN_FLAG_FLUSH) {
-			spin_lock_bh(&rdev->bss_lock);
-			__cfg80211_bss_expire(rdev, req->scan_start);
-			spin_unlock_bh(&rdev->bss_lock);
+			if (req && req->notified) {
+				wiphy_work_queue(wiphy,
+						 &rdev->parallel_scan_done_wk);
+				break;
+			}
 		}
-
-		msg = nl80211_build_scan_msg(rdev, wdev, req);
-
-		dev_put(wdev->netdev);
-
-		rdev->parallel_scan_reqs[slot] = NULL;
-		kfree(req);
-
-		nl80211_send_scan_msg(rdev, msg);
 	}
+}
+
+/**
+ * cfg80211_parallel_scan_abort - synchronously complete all pending parallel
+ *   scan requests during teardown.
+ *
+ * Must be called with the wiphy mutex held.  Cancels any queued
+ * parallel_scan_done_wk and runs its body inline so that dev_put() is
+ * guaranteed to happen before the caller returns (and therefore before
+ * unregister_netdevice() is reached during rmmod).
+ */
+void cfg80211_parallel_scan_abort(struct wiphy *wiphy)
+{
+	__cfg80211_parallel_scan_abort(wiphy, NULL);
+}
+EXPORT_SYMBOL(cfg80211_parallel_scan_abort);
+
+void cfg80211_parallel_scan_abort_wdev(struct wiphy *wiphy,
+				       struct wireless_dev *wdev)
+{
+	__cfg80211_parallel_scan_abort(wiphy, wdev);
+}
+EXPORT_SYMBOL(cfg80211_parallel_scan_abort_wdev);
+
+void __cfg80211_parallel_scan_done(struct wiphy *wiphy,
+				   struct wiphy_work *wk)
+{
+	struct cfg80211_registered_device *rdev =
+		container_of(wk, struct cfg80211_registered_device,
+			     parallel_scan_done_wk);
+
+	lockdep_assert_held(&wiphy->mtx);
+	___cfg80211_parallel_scan_done(rdev, NULL);
 }
 
 void cfg80211_scan_done(struct cfg80211_scan_request *request,

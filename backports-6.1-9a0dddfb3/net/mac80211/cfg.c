@@ -3881,7 +3881,9 @@ static int ieee80211_scan(struct wiphy *wiphy,
 
 static void ieee80211_abort_scan(struct wiphy *wiphy, struct wireless_dev *wdev)
 {
-	ieee80211_scan_cancel(wiphy_priv(wiphy));
+	struct ieee80211_sub_if_data *sdata = IEEE80211_WDEV_TO_SUB_IF(wdev);
+
+	ieee80211_scan_cancel_interface(wiphy_priv(wiphy), sdata);
 }
 
 static int
@@ -4606,12 +4608,13 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 {
 	struct cfg80211_scan_request *scan_req;
 	struct ieee80211_channel *chan;
+	struct ieee80211_sub_if_data *scan_sdata;
 	struct ieee80211_roc_work *roc;
 	int i, j, chan_hw_idx, req_hw_idx;
-	struct ieee80211_parallel_scan_ctx *ctx;
+	struct ieee80211_scan_ctx *ctx;
 	bool ret = false;
 
-	if (!list_empty(&local->roc_list) || local->scanning ||
+	if (!list_empty(&local->roc_list) || local->default_scan_ctx.scanning ||
 	    local->parallel_scan_ctx_bitmap)
 		ret = true;
 
@@ -4623,6 +4626,7 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 	 */
 	if (!ret)
 		return ret;
+	ret = false;
 
 	if (!chandef || !chandef->chan)
 		return true;
@@ -4631,9 +4635,10 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 	if (req_hw_idx == -1)
 		return true;
 
-	if (local->scanning) {
+	if (local->default_scan_ctx.scanning) {
 		rcu_read_lock();
-		scan_req = rcu_dereference(local->scan_req);
+		scan_req = rcu_dereference(local->default_scan_ctx.req);
+		scan_sdata = rcu_dereference(local->default_scan_ctx.sdata);
 		/* scanning is going on but info is not there. Should not happen
 		 * but if it does, let's not take risk and assume we can't use
 		 * the hw hence return true
@@ -4650,8 +4655,8 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 				/* Ind Rptr: If Rep STA scan is ongoing, allow
 				 * channel switch/CAC in same link for Rep AP
 				 */
-				if (local->scan_sdata &&
-				    local->scan_sdata->vif.type ==
+				if (scan_sdata &&
+				    scan_sdata->vif.type ==
 						NL80211_IFTYPE_STATION) {
 					break;
 				}
@@ -4662,23 +4667,41 @@ __ieee80211_is_scan_ongoing(struct wiphy *wiphy,
 		rcu_read_unlock();
 	}
 
-	/* The bitmap identifies contexts, not hardware radios. */
+	rcu_read_lock();
 	for (i = 0; i < ARRAY_SIZE(local->parallel_scan_ctx); i++) {
+		struct cfg80211_scan_request *parallel_req;
+		struct ieee80211_sub_if_data *parallel_sdata;
+
 		if (!(local->parallel_scan_ctx_bitmap & BIT(i)))
 			continue;
-		ctx = local->parallel_scan_ctx[i];
-		if (!ctx || !ctx->req || ctx->req->wiphy != wiphy)
-			return true;
-		if (ctx->sdata &&
-		    ctx->sdata->vif.type == NL80211_IFTYPE_STATION)
-			continue;
-		for (j = 0; j < ctx->req->n_channels; j++) {
-			chan_hw_idx = cfg80211_get_hw_idx_by_chan(wiphy,
-								  ctx->req->channels[j]);
-			if (chan_hw_idx < 0 || chan_hw_idx == req_hw_idx)
-				return true;
+		ctx = rcu_dereference(local->parallel_scan_ctx[i]);
+		if (!ctx) {
+			ret = true;
+			break;
 		}
+		parallel_req = rcu_dereference(ctx->req);
+		parallel_sdata = rcu_dereference(ctx->sdata);
+		if (!parallel_req || parallel_req->wiphy != wiphy) {
+			ret = true;
+			break;
+		}
+		if (parallel_sdata &&
+		    parallel_sdata->vif.type == NL80211_IFTYPE_STATION)
+			continue;
+		for (j = 0; j < parallel_req->n_channels; j++) {
+			chan = parallel_req->channels[j];
+			chan_hw_idx = cfg80211_get_hw_idx_by_chan(wiphy, chan);
+			if (chan_hw_idx < 0 || chan_hw_idx == req_hw_idx) {
+				ret = true;
+				break;
+			}
+		}
+		if (ret)
+			break;
 	}
+	rcu_read_unlock();
+	if (ret)
+		return true;
 
 	if (!list_empty(&local->roc_list)) {
 		list_for_each_entry(roc, &local->roc_list, list) {

@@ -409,6 +409,10 @@ void ieee80211_start_next_roc(struct ieee80211_local *local)
 		return;
 	}
 
+	if (local->default_scan_ctx.scanning ||
+	    local->parallel_scan_ctx_bitmap)
+		return;
+
 	/* defer roc if driver is not started (i.e. during reconfig) */
 	if (local->in_reconfig)
 		return;
@@ -584,7 +588,7 @@ static int ieee80211_start_roc_work(struct ieee80211_local *local,
 	struct ieee80211_channel *channel = chandef->chan;
 	bool queued = false, combine_started = true;
 	int ret;
-	struct cfg80211_scan_request *req = local->scan_req;
+	struct cfg80211_scan_request *req = local->default_scan_ctx.req;
 
 	lockdep_assert_wiphy(local->hw.wiphy);
 
@@ -633,7 +637,9 @@ static int ieee80211_start_roc_work(struct ieee80211_local *local,
 
 	/* if there's no need to queue, handle it immediately */
 	if (list_empty(&local->roc_list) &&
-	    !local->scanning && !ieee80211_is_radar_required(local, req)) {
+	    !local->default_scan_ctx.scanning &&
+	    !local->parallel_scan_ctx_bitmap &&
+	    !ieee80211_is_radar_required(local, req)) {
 		/* if not HW assist, just queue & schedule work */
 		if (!local->ops->remain_on_channel) {
 			list_add_tail(&roc->list, &local->roc_list);

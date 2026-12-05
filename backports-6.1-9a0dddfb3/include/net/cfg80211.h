@@ -9251,6 +9251,17 @@ void cfg80211_scan_done(struct cfg80211_scan_request *request,
  * to ensure the matching dev_put() is not deferred past interface removal.
  */
 void cfg80211_parallel_scan_abort(struct wiphy *wiphy);
+/**
+ * cfg80211_parallel_scan_abort_wdev - synchronously complete pending parallel
+ *   scan requests for one interface during teardown.
+ *
+ * @wiphy: the wiphy whose parallel scans should be aborted
+ * @wdev: the interface whose parallel scans should be completed
+ *
+ * Must be called with the wiphy mutex held.
+ */
+void cfg80211_parallel_scan_abort_wdev(struct wiphy *wiphy,
+				       struct wireless_dev *wdev);
 
 /**
  * cfg80211_sched_scan_results - notify that new scan results are available

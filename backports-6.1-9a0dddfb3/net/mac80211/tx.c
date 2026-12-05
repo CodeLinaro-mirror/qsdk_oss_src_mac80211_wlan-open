@@ -321,7 +321,7 @@ ieee80211_tx_h_dynamic_ps(struct ieee80211_tx_data *tx)
 		return TX_CONTINUE;
 
 	/* we are scanning, don't enable power save */
-	if (local->scanning)
+	if (local->default_scan_ctx.scanning)
 		return TX_CONTINUE;
 
 	if (!local->ps_sdata)
@@ -391,7 +391,7 @@ ieee80211_tx_h_check_assoc(struct ieee80211_tx_data *tx)
 	if (unlikely(info->flags & IEEE80211_TX_CTL_INJECTED))
 		return TX_CONTINUE;
 
-	if (unlikely(test_bit(SCAN_SW_SCANNING, &tx->local->scanning)) &&
+	if (unlikely(test_bit(SCAN_SW_SCANNING, &tx->local->default_scan_ctx.scanning)) &&
 	    test_bit(SDATA_STATE_OFFCHANNEL, &tx->sdata->state) &&
 	    !ieee80211_is_probe_req(hdr->frame_control) &&
 	    !ieee80211_is_any_nullfunc(hdr->frame_control)) {
@@ -889,7 +889,9 @@ ieee80211_tx_h_rate_ctrl(struct ieee80211_tx_data *tx)
 	 * Lets not bother rate control if we're associated and cannot
 	 * talk to the sta. This should not happen.
 	 */
-	if (WARN(test_bit(SCAN_SW_SCANNING, &tx->local->scanning) && assoc &&
+	if (WARN(test_bit(SCAN_SW_SCANNING,
+			  &tx->local->default_scan_ctx.scanning) &&
+		 assoc &&
 		 !rate_usable_index_exists(sband, &tx->sta->sta),
 		 "%s: Dropped data frame as no usable bitrate found while "
 		 "scanning and associated. Target station: "
@@ -5122,7 +5124,7 @@ static void ieee80211_8023_xmit(struct ieee80211_sub_if_data *sdata,
 		goto out_free;
 	}
 
-	if (unlikely(test_bit(SCAN_SW_SCANNING, &local->scanning)) &&
+	if (unlikely(test_bit(SCAN_SW_SCANNING, &local->default_scan_ctx.scanning)) &&
 	    test_bit(SDATA_STATE_OFFCHANNEL, &sdata->state)) {
 		if (!tid_stats_disable)
 			ieee80211_tx_drop_stats(sdata, tid, TX_DROP_SDATA_STATE);

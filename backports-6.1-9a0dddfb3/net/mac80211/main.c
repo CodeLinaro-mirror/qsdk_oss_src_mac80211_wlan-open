@@ -53,8 +53,9 @@ void ieee80211_configure_filter(struct ieee80211_local *local)
 	if (atomic_read(&local->iff_allmultis))
 		new_flags |= FIF_ALLMULTI;
 
-	if (local->monitors || test_bit(SCAN_SW_SCANNING, &local->scanning) ||
-	    test_bit(SCAN_ONCHANNEL_SCANNING, &local->scanning))
+	if (local->monitors ||
+	    test_bit(SCAN_SW_SCANNING, &local->default_scan_ctx.scanning) ||
+	    test_bit(SCAN_ONCHANNEL_SCANNING, &local->default_scan_ctx.scanning))
 		new_flags |= FIF_BCN_PRBRESP_PROMISC;
 
 	if (local->fif_probe_req || local->probe_req_reg)
@@ -129,8 +130,8 @@ static u32 ieee80211_calc_hw_conf_chan(struct ieee80211_local *local,
 			smps_mode = IEEE80211_SMPS_STATIC;
 	}
 
-	if (local->scan_chandef.chan) {
-		chandef = local->scan_chandef;
+	if (local->default_scan_ctx.scan_chandef.chan) {
+		chandef = local->default_scan_ctx.scan_chandef;
 	} else if (local->tmp_channel) {
 		chandef.chan = local->tmp_channel;
 		chandef.width = NL80211_CHAN_WIDTH_20_NOHT;
@@ -158,7 +159,7 @@ static u32 ieee80211_calc_hw_conf_chan(struct ieee80211_local *local,
 	offchannel_flag ^= local->hw.conf.flags & IEEE80211_CONF_OFFCHANNEL;
 
 	/* force it also for scanning, since drivers might config differently */
-	if (offchannel_flag || local->scanning || local->in_reconfig ||
+	if (offchannel_flag || local->default_scan_ctx.scanning || local->in_reconfig ||
 	    !cfg80211_chandef_identical(&local->hw.conf.chandef, &chandef)) {
 		local->hw.conf.chandef = chandef;
 		changed |= IEEE80211_CONF_CHANGE_CHANNEL;
@@ -507,7 +508,8 @@ static void ieee80211_restart_work(struct work_struct *work)
 
 	wiphy_work_cancel(local->hw.wiphy, &local->sched_scan_stopped_work);
 	wiphy_work_cancel(local->hw.wiphy, &local->radar_detected_work);
-	WARN(test_bit(SCAN_HW_SCANNING, &local->scanning),
+	WARN(test_bit(SCAN_HW_SCANNING, &local->default_scan_ctx.scanning) ||
+	     local->parallel_scan_ctx_bitmap,
 	     "%s called with hardware scan in progress\n", __func__);
 
 	list_for_each_entry(sdata, &local->interfaces, list) {

@@ -4014,7 +4014,7 @@ static void ieee80211_enable_ps(struct ieee80211_local *local,
 	 * If we are scanning right now then the parameters will
 	 * take effect when scan finishes.
 	 */
-	if (local->scanning)
+	if (local->default_scan_ctx.scanning)
 		return;
 
 	if (conf->dynamic_ps_timeout > 0 &&
@@ -5348,7 +5348,7 @@ static void ieee80211_mgd_probe_ap(struct ieee80211_sub_if_data *sdata,
 	if (!ifmgd->associated)
 		return;
 
-	if (sdata->local->tmp_channel || sdata->local->scanning)
+	if (sdata->local->tmp_channel || sdata->local->default_scan_ctx.scanning)
 		return;
 
 	if (sdata->local->suspending) {
@@ -10301,7 +10301,7 @@ static int ieee80211_prep_connection(struct ieee80211_sub_if_data *sdata,
 		WARN_ON_ONCE(!ether_addr_equal(link->u.mgd.bssid, cbss->bssid));
 
 	/* Cancel scan to ensure that nothing interferes with connection */
-	if (local->scanning)
+	if (local->default_scan_ctx.scanning)
 		ieee80211_scan_cancel(local);
 
 	return 0;

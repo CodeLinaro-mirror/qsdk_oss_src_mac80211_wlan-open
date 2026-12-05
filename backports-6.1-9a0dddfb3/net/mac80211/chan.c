@@ -722,19 +722,37 @@ bool ieee80211_is_radar_required(struct ieee80211_local *local,
 {
 	struct ieee80211_link_data *link;
 	struct wiphy *wiphy = local->hw.wiphy;
-	s8 hw_idx;
+	s8 hw_idx, req_hw_idx;
+	int i;
 
 	lockdep_assert_wiphy(local->hw.wiphy);
 
 	for_each_sdata_link(local, link) {
 		if (link->radar_required) {
 			struct ieee80211_channel *chan = link->conf->chanreq.oper.chan;
+
 			if (!req)
 				return false;
 
 			hw_idx = cfg80211_get_hw_idx_by_chan(wiphy, chan);
-			if (hw_idx == req->hw_idx)
+			if (wiphy->n_radio && req->n_channels) {
+				if (hw_idx < 0)
+					return true;
+
+				for (i = 0; i < req->n_channels; i++) {
+					struct ieee80211_channel *req_chan =
+						req->channels[i];
+
+					req_hw_idx =
+					cfg80211_get_hw_idx_by_chan(wiphy, req_chan);
+					if (req_hw_idx < 0)
+						return true;
+					if (req_hw_idx == hw_idx)
+						return true;
+				}
+			} else if (hw_idx == req->hw_idx) {
 				return true;
+			}
 		}
 	}
 

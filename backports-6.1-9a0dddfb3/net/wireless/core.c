@@ -609,7 +609,7 @@ use_default_name:
 	INIT_LIST_HEAD(&rdev->sched_scan_req_list);
 	wiphy_work_init(&rdev->scan_done_wk, __cfg80211_scan_done);
 	wiphy_work_init(&rdev->parallel_scan_done_wk,
-			cfg80211_parallel_scan_done_work);
+			__cfg80211_parallel_scan_done);
 	INIT_DELAYED_WORK(&rdev->dfs_update_channels_wk,
 			  cfg80211_dfs_channels_update_work);
 	device_initialize(&rdev->wiphy.dev);

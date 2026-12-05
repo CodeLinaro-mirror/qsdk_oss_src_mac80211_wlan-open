@@ -1819,14 +1819,14 @@ static void ieee80211_flush_completed_scan(struct ieee80211_local *local,
 	 * really queue it to avoid potential races with other flows
 	 * scheduling the same work.
 	 */
-	if (test_bit(SCAN_COMPLETED, &local->scanning)) {
+	if (test_bit(SCAN_COMPLETED, &local->default_scan_ctx.scanning)) {
 		/* If coming from reconfiguration failure, abort the scan so
 		 * we don't attempt to continue a partial HW scan - which is
 		 * possible otherwise if (e.g.) the 2.4 GHz portion was the
 		 * completed scan, and a 5 GHz portion is still pending.
 		 */
 		if (aborted)
-			set_bit(SCAN_ABORTED, &local->scanning);
+			set_bit(SCAN_ABORTED, &local->default_scan_ctx.scanning);
 		wiphy_delayed_work_queue(local->hw.wiphy, &local->scan_work, 0);
 		wiphy_delayed_work_flush(local->hw.wiphy, &local->scan_work);
 	}
