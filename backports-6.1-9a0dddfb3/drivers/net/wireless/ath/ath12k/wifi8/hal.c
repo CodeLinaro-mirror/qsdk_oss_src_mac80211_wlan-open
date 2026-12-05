@@ -1245,6 +1245,9 @@ void ath12k_wifi8_hal_txpt_classify_info_flush(struct ath12k_base *ab)
 	    !(val & HAL_TCL_ASE_PEER_FETCH_CACHE_FLUSH_STATUS))
 		return;
 
+	/* Halt TCL before flushing the peer cache */
+	ath12k_halt_tcl(ab, 1);
+
 	val |= le32_encode_bits(1, HAL_TCL_ASE_PEER_FETCH_CACHE_FLUSH);
 	ath12k_hif_write32(ab, HAL_TCL_ASE_PEER_FETCH_CACHE_CTRL, val);
 
@@ -1253,6 +1256,8 @@ void ath12k_wifi8_hal_txpt_classify_info_flush(struct ath12k_base *ab)
 		if (val & HAL_TCL_ASE_PEER_FETCH_CACHE_FLUSH_STATUS) {
 			val &= ~HAL_TCL_ASE_PEER_FETCH_CACHE_FLUSH;
 			ath12k_hif_write32(ab, HAL_TCL_ASE_PEER_FETCH_CACHE_CTRL, val);
+			/* un halt TCL after flushing the peer cache */
+			ath12k_halt_tcl(ab, 0);
 			return;
 		}
 	}
