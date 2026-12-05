@@ -31189,6 +31189,7 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
 	u32 ht_cap = U32_MAX, antennas_rx = 0, antennas_tx = 0;
 	bool is_6ghz = false, is_raw_mode = false, is_monitor_disable = false;
 	bool hw_tx_mon_disabled = false;
+	bool nss_ratio_enabled = false;
 	u8 *mac_addr = NULL;
 	u8 mbssid_max_interfaces = 0;
 
@@ -31223,6 +31224,9 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
 
 		antennas_rx = max_t(u32, antennas_rx, cap->rx_chain_mask);
 		antennas_tx = max_t(u32, antennas_tx, cap->tx_chain_mask);
+
+		if (cap->nss_ratio_enabled)
+			nss_ratio_enabled = true;
 
 		if (ar->supports_6ghz)
 			is_6ghz = true;
@@ -31322,7 +31326,7 @@ static int ath12k_mac_hw_register(struct ath12k_hw *ah)
 	ieee80211_hw_set(hw, SUPPORTS_VLAN_DATA_OFFLOAD);
 	ieee80211_hw_set(hw, VLAN_GROUP_KEY_HW_OFFLOAD);
 
-	if (cap->nss_ratio_enabled)
+	if (nss_ratio_enabled)
 		ieee80211_hw_set(hw, SUPPORTS_VHT_EXT_NSS_BW);
 
 	if ((ht_cap & WMI_HT_CAP_ENABLED) || is_6ghz) {
