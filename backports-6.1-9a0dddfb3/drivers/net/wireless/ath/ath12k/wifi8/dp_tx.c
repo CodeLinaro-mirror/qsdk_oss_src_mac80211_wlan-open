@@ -2583,9 +2583,9 @@ ath12k_wifi8_dp_tx_process_htt_tx_complete(struct ath12k_dp *dp,
 		fallthrough;
 	case HAL_WBM_REL_HTT_TX_COMP_STATUS_VDEVID_MISMATCH:
 		if (htt_status == HAL_WBM_REL_HTT_TX_COMP_STATUS_VDEVID_MISMATCH)
-			ath12k_warn(dp->ab,
-				    "smd-tx-dbg: FW TX drop VDEVID_MISMATCH peer_id=%u ppdu_id=%u hw_link=%u\n",
-				    ts->peer_id, ts->ppdu_id, ts->hw_link_id);
+			ath12k_dbg(dp->ab, ATH12K_DBG_DP_TX,
+				   "smd-tx-dbg: FW TX drop VDEVID_MISMATCH peer_id=%u ppdu_id=%u hw_link=%u\n",
+				   ts->peer_id, ts->ppdu_id, ts->hw_link_id);
 		ath12k_wifi8_dp_tx_free_txbuf(dp, msdu, sw_metadata);
 		break;
 	case HAL_WBM_REL_HTT_TX_COMP_STATUS_MEC_NOTIFY:
