@@ -3254,9 +3254,6 @@ void ath12k_wifi8_dp_pdev_free(struct ath12k_base *ab)
 
 	for (i = 0; i < ab->num_radios; i++) {
 		ar = ab->pdevs[i].ar;
-		ar->dp.dp_stats_mask = DP_STATS_MASK;
-		ab->stats_disable = false;
-		dp->stats_disable = false;
 		ath12k_fw_stats_free(&ar->fw_stats);
 
 		if (ar->dp.dp_mon_pdev_configured) {
